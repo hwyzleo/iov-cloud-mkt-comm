@@ -28,7 +28,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequiredArgsConstructor
-@RequestMapping("/community/post")
+@RequestMapping("/api/mobile/comm/v1")
 public class MobileCommPostController {
 
     private final CommPostAppService postAppService;
@@ -39,7 +39,7 @@ public class MobileCommPostController {
      * @param request 发帖请求
      * @return 帖子视图
      */
-    @PostMapping
+    @PostMapping("/post")
     public ApiResponse<CommPostView> create(@RequestBody @Valid CommPostCreateRequest request) {
         return ApiResponse.ok(postAppService.create(
                 CommWebAssembler.toCreateCmd(request, SecurityContextHolder.getUserId())));
@@ -52,7 +52,7 @@ public class MobileCommPostController {
      * @param request 编辑请求
      * @return 帖子视图
      */
-    @PutMapping("/{postId}")
+    @PutMapping("/post/{postId}")
     public ApiResponse<CommPostView> update(@PathVariable("postId") String postId,
                                             @RequestBody @Valid CommPostUpdateRequest request) {
         return ApiResponse.ok(postAppService.update(
@@ -65,7 +65,7 @@ public class MobileCommPostController {
      * @param postId 帖子标识
      * @return 空响应
      */
-    @DeleteMapping("/{postId}")
+    @DeleteMapping("/post/{postId}")
     public ApiResponse<Void> delete(@PathVariable("postId") String postId) {
         postAppService.delete(SecurityContextHolder.getUserId(), postId);
         return ApiResponse.ok();
@@ -77,7 +77,7 @@ public class MobileCommPostController {
      * @param postId 帖子标识
      * @return 帖子详情
      */
-    @GetMapping("/{postId}")
+    @GetMapping("/post/{postId}")
     public ApiResponse<CommPostDetailView> detail(@PathVariable("postId") String postId) {
         return ApiResponse.ok(postAppService.detail(SecurityContextHolder.getUserId(), postId));
     }
@@ -89,7 +89,7 @@ public class MobileCommPostController {
      * @param request 转发附言（可空）
      * @return 转发帖视图
      */
-    @PostMapping("/{postId}/repost")
+    @PostMapping("/post/{postId}/repost")
     public ApiResponse<CommPostView> repost(@PathVariable("postId") String postId,
                                             @RequestBody(required = false) CommPostCreateRequest request) {
         CommPostCreateRequest body = request == null ? new CommPostCreateRequest() : request;

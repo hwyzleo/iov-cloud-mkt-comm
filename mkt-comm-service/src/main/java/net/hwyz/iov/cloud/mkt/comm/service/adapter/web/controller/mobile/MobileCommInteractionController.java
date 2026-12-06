@@ -30,7 +30,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequiredArgsConstructor
-@RequestMapping("/community")
+@RequestMapping("/api/mobile/comm/v1")
 public class MobileCommInteractionController {
 
     private final CommInteractionAppService interactionAppService;

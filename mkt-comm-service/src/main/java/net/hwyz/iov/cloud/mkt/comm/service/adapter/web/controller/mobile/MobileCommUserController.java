@@ -27,7 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequiredArgsConstructor
-@RequestMapping("/community")
+@RequestMapping("/api/mobile/comm/v1")
 public class MobileCommUserController {
 
     private final CommProfileAppService profileAppService;

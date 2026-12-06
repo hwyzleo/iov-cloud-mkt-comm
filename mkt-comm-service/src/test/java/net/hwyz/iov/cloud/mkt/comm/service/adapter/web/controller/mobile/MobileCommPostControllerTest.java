@@ -41,7 +41,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @DisplayName("手机端社区 - 帖子契约")
 class MobileCommPostControllerTest {
 
-    private static final String BASE = "/community/post";
+    private static final String BASE = "/api/mobile/comm/v1/post";
 
     @Mock
     private CommPostAppService postAppService;

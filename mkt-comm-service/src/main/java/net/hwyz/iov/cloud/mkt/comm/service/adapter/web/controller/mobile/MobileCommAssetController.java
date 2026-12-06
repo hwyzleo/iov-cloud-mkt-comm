@@ -21,7 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequiredArgsConstructor
-@RequestMapping("/community/image")
+@RequestMapping("/api/mobile/comm/v1/image")
 public class MobileCommAssetController {
 
     private final CommAssetAppService assetAppService;

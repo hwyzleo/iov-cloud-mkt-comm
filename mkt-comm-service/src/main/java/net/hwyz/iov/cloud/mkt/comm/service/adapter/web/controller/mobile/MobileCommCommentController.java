@@ -25,7 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequiredArgsConstructor
-@RequestMapping("/community/comment")
+@RequestMapping("/api/mobile/comm/v1/comment")
 public class MobileCommCommentController {
 
     private final CommCommentAppService commentAppService;
