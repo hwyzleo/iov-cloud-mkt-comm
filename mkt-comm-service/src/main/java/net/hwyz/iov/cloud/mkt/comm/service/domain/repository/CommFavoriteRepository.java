@@ -42,6 +42,14 @@ public interface CommFavoriteRepository {
     boolean exists(String userId, String postId);
 
     /**
+     * 统计用户仍可见的收藏数（帖子已删除/审核拒绝/下架不计入，US-007）
+     *
+     * @param userId 收藏人
+     * @return 可见收藏数
+     */
+    long countVisibleByUser(String userId);
+
+    /**
      * 批量查询已收藏帖子
      *
      * @param userId  收藏人

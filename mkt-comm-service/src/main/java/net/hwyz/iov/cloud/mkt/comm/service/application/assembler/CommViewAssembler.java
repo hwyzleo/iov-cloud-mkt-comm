@@ -179,13 +179,15 @@ public final class CommViewAssembler {
     }
 
     public static CommProfileView toProfileView(String userId, long postCount, long followerCount,
-                                                long followeeCount, CommUserPrivacy privacy,
+                                                long followeeCount, long favoriteCount,
+                                                CommUserPrivacy privacy,
                                                 boolean self, boolean followed) {
         return CommProfileView.builder()
                 .userId(userId)
                 .postCount(postCount)
                 .followerCount(followerCount)
                 .followeeCount(followeeCount)
+                .favoriteCount(favoriteCount)
                 .profileVisibility(privacy.getProfileVisibility() == null
                         ? null : privacy.getProfileVisibility().name())
                 .favoriteVisibility(privacy.getFavoriteVisibility() == null

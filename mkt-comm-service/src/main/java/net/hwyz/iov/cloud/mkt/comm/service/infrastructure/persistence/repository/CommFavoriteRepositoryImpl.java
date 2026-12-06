@@ -50,6 +50,13 @@ public class CommFavoriteRepositoryImpl implements CommFavoriteRepository {
     }
 
     @Override
+    public long countVisibleByUser(String userId) {
+        return favoriteMapper.selectCount(new QueryWrapper<CommFavoritePo>()
+                .eq("user_id", userId)
+                .apply("post_id IN (SELECT post_id FROM comm_post WHERE status = 'PUBLISHED')"));
+    }
+
+    @Override
     public Set<String> findFavoritedPostIds(String userId, Collection<String> postIds) {
         if (postIds == null || postIds.isEmpty()) {
             return Set.of();

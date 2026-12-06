@@ -7,6 +7,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.common.exception.CommErrorCode;
 import net.hwyz.iov.cloud.mkt.comm.service.common.exception.CommException;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommUserPrivacy;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommBlockRepository;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommFavoriteRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommFollowRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommPostRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommUserPrivacyRepository;
@@ -52,6 +53,8 @@ class CommProfileAppServiceTest {
     @Mock
     private CommBlockRepository blockRepository;
     @Mock
+    private CommFavoriteRepository favoriteRepository;
+    @Mock
     private CommUserPrivacyRepository userPrivacyRepository;
     @Mock
     private CommPostAppService postAppService;
@@ -61,7 +64,7 @@ class CommProfileAppServiceTest {
     @BeforeEach
     void setUp() {
         profileAppService = new CommProfileAppService(postRepository, followRepository, blockRepository,
-                userPrivacyRepository, postAppService, new CommProperties(),
+                favoriteRepository, userPrivacyRepository, postAppService, new CommProperties(),
                 Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
@@ -87,6 +90,7 @@ class CommProfileAppServiceTest {
         when(followRepository.countFollowee("u1")).thenReturn(5L);
         when(postRepository.countByUser("u1", net.hwyz.iov.cloud.mkt.comm.service.common.enums.PostStatus.PUBLISHED))
                 .thenReturn(2L);
+        when(favoriteRepository.countVisibleByUser("u1")).thenReturn(3L);
         var view = profileAppService.profile("u2", "u1");
         assertEquals("u1", view.getUserId());
         assertEquals(2L, view.getPostCount());
@@ -122,6 +126,45 @@ class CommProfileAppServiceTest {
     void 未登录() {
         CommException exception = assertThrows(CommException.class, () -> profileAppService.privacy(null));
         assertEquals(CommErrorCode.COMM_UNAUTHENTICATED.getCode(), exception.getErrorCode().getCode());
+    }
+
+    @Test
+    @DisplayName("自己看自己返回可见收藏数（我的页四项统计）")
+    void 本人收藏数() {
+        when(userPrivacyRepository.findByUserId("u1")).thenReturn(Optional.of(CommUserPrivacy.builder()
+                .userId("u1").profileVisibility(ProfileVisibility.PRIVATE)
+                .favoriteVisibility(FavoriteVisibility.PRIVATE).build()));
+        when(favoriteRepository.countVisibleByUser("u1")).thenReturn(7L);
+        when(postRepository.countByUser("u1",
+                net.hwyz.iov.cloud.mkt.comm.service.common.enums.PostStatus.PUBLISHED)).thenReturn(2L);
+        when(followRepository.countFollower("u1")).thenReturn(3L);
+        when(followRepository.countFollowee("u1")).thenReturn(5L);
+        var view = profileAppService.profile("u1", "u1");
+        assertEquals(7L, view.getFavoriteCount());
+        assertEquals(2L, view.getPostCount());
+        assertEquals(3L, view.getFollowerCount());
+        assertEquals(5L, view.getFolloweeCount());
+    }
+
+    @Test
+    @DisplayName("他人收藏不可见时数量返回 0 且不泄露真实值")
+    void 他人私密收藏数() {
+        when(userPrivacyRepository.findByUserId("u1")).thenReturn(Optional.of(CommUserPrivacy.builder()
+                .userId("u1").profileVisibility(ProfileVisibility.PUBLIC)
+                .favoriteVisibility(FavoriteVisibility.PRIVATE).build()));
+        when(favoriteRepository.countVisibleByUser("u1")).thenReturn(7L);
+        assertEquals(0L, profileAppService.profile("u2", "u1").getFavoriteCount());
+        verify(favoriteRepository, org.mockito.Mockito.never()).countVisibleByUser("u1");
+    }
+
+    @Test
+    @DisplayName("收藏公开时他人可见数量")
+    void 公开收藏数() {
+        when(userPrivacyRepository.findByUserId("u1")).thenReturn(Optional.of(CommUserPrivacy.builder()
+                .userId("u1").profileVisibility(ProfileVisibility.PUBLIC)
+                .favoriteVisibility(FavoriteVisibility.PUBLIC).build()));
+        when(favoriteRepository.countVisibleByUser("u1")).thenReturn(4L);
+        assertEquals(4L, profileAppService.profile("u2", "u1").getFavoriteCount());
     }
 
     @Test

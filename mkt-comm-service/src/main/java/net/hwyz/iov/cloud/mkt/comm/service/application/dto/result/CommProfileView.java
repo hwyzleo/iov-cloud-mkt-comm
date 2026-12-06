@@ -24,6 +24,11 @@ public class CommProfileView {
 
     private long followeeCount;
 
+    /**
+     * 收藏数（仅统计仍可见的帖子；收藏不可见时返回 0，US-007 / US-012）
+     */
+    private long favoriteCount;
+
     private String profileVisibility;
 
     private String favoriteVisibility;

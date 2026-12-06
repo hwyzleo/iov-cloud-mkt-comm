@@ -18,6 +18,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPost;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPostQuery;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommUserPrivacy;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommBlockRepository;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommFavoriteRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommFollowRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommPostRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommUserPrivacyRepository;
@@ -50,6 +51,7 @@ public class CommProfileAppService {
     private final CommPostRepository postRepository;
     private final CommFollowRepository followRepository;
     private final CommBlockRepository blockRepository;
+    private final CommFavoriteRepository favoriteRepository;
     private final CommUserPrivacyRepository userPrivacyRepository;
     private final CommPostAppService postAppService;
     private final CommProperties properties;
@@ -73,10 +75,13 @@ public class CommProfileAppService {
         if (!self && StringUtils.hasText(viewer) && blockRepository.existsEither(viewer, targetId)) {
             throw new CommException(CommErrorCode.COMM_BLOCKED, "存在拉黑关系，主页不可见");
         }
+        long favoriteCount = CommVisibilityPolicy.canViewFavorites(privacy.getFavoriteVisibility(), self)
+                ? favoriteRepository.countVisibleByUser(targetId) : 0L;
         return CommViewAssembler.toProfileView(targetId,
                 postRepository.countByUser(targetId, PostStatus.PUBLISHED),
                 followRepository.countFollower(targetId),
                 followRepository.countFollowee(targetId),
+                favoriteCount,
                 privacy, self, follower);
     }
 

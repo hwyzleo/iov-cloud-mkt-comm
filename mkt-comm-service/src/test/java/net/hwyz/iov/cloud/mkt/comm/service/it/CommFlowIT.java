@@ -315,6 +315,29 @@ class CommFlowIT {
     }
 
     @Test
+    @DisplayName("AT-008：我的页四项统计（关注/粉丝/发布/收藏，收藏仅计可见）")
+    void 我的页统计() {
+        CommPostView published = publish(post("u1", "我的统计帖子"));
+        publish(post("u2", "关注对象的帖子"));
+        interactionAppService.follow(CommFollowCmd.builder().targetUserId("u2").operator("u1").build());
+        interactionAppService.favorite(CommFavoriteCmd.builder()
+                .postId(published.getPostId()).operator("u1").build());
+        interactionAppService.favorite(CommFavoriteCmd.builder()
+                .postId(published.getPostId()).operator("u2").build());
+
+        var profile = profileAppService.profile("u1", "u1");
+        assertEquals(1L, profile.getPostCount());
+        assertEquals(1L, profile.getFolloweeCount());
+        assertEquals(0L, profile.getFollowerCount());
+        assertEquals(1L, profile.getFavoriteCount());
+
+        // 收藏的帖子下架后不计入可见收藏（与收藏列表 total 一致）
+        postAppService.offline(published.getPostId(), OPERATOR);
+        assertEquals(0L, profileAppService.profile("u1", "u1").getFavoriteCount());
+        assertEquals(0, profileAppService.favorites("u1", "u1", 0, 10).getTotal());
+    }
+
+    @Test
     @DisplayName("AT-007：敏感词拦截/转人工、禁言封禁、话题封禁与看板聚合")
     void 运营处置与看板() {
         // 敏感词：拦截级拒绝提交；转人工级进入待审核并标记
