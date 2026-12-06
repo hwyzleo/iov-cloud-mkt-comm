@@ -1,0 +1,62 @@
+package net.hwyz.iov.cloud.mkt.comm.service.application.dto.result;
+
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+import java.time.Instant;
+import java.util.List;
+
+/**
+ * 帖子视图（信息流摘要 / 详情共用）。
+ *
+ * @author hwyz_leo
+ */
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+public class CommPostView {
+
+    private String postId;
+
+    private String userId;
+
+    private String content;
+
+    /**
+     * 图片（信息流截断为前 N 张，详情返回全部）
+     */
+    private List<String> images;
+
+    private List<String> topics;
+
+    private String status;
+
+    private String rejectReason;
+
+    /**
+     * 敏感词命中标记（命中转人工）
+     */
+    private boolean sensitiveHit;
+
+    private String repostOfPostId;
+
+    /**
+     * 转发原帖已删除/不可见
+     */
+    private boolean originalDeleted;
+
+    private CommStatView stat;
+
+    private boolean liked;
+
+    private boolean favorited;
+
+    private boolean followed;
+
+    private Instant createdAt;
+
+    private Instant updatedAt;
+}

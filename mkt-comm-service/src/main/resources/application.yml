@@ -1,0 +1,33 @@
+# MKT-COMM 社区子域配置（MKT-COMM-DSN-CR-001）
+# 本文件只承载非敏感逻辑开关与固定语义；数据源凭据经 Nacos 共享配置注入，不在此保存。
+
+# FW-WEB 时间治理：显式业务时区，禁止 systemDefault 猜测（全 UTC 栈）
+iov:
+  web:
+    jackson:
+      zone-id: ${IOV_JACKSON_ZONE_ID:UTC}
+  mysql:
+    mapper-validation:
+      mode: fail
+
+spring:
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+
+mybatis-plus:
+  mapper-locations: classpath*:mappers/*.xml
+  type-aliases-package: net.hwyz.iov.cloud.mkt.comm.service.infrastructure.persistence.po
+
+comm:
+  # 正文长度上限（字符）：帖子 500 / 评论 500（US-001、US-004）
+  post-max-length: ${COMM_POST_MAX_LENGTH:500}
+  comment-max-length: ${COMM_COMMENT_MAX_LENGTH:500}
+  # 信息流九宫格上限：信息流仅展示前 9 张，详情页展示全部（US-001）
+  feed-image-limit: ${COMM_FEED_IMAGE_LIMIT:9}
+  # 楼中楼一次性返回的回复条数上限（仅展示，不影响物理分页统计）
+  comment-reply-limit: ${COMM_COMMENT_REPLY_LIMIT:20}
+  # 图片单张大小上限（字节），与 EDD-OSS 一致
+  image-max-size-bytes: ${COMM_IMAGE_MAX_SIZE_BYTES:10485760}
+  page-size-default: ${COMM_PAGE_SIZE_DEFAULT:10}
+  page-size-max: ${COMM_PAGE_SIZE_MAX:50}
