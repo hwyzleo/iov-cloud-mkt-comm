@@ -1,9 +1,12 @@
 package net.hwyz.iov.cloud.mkt.comm.service.infrastructure.config;
 
+import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommGroupMemberRepository;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommGroupRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommNotificationRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommSensitiveWordRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommUserBanRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommBanPolicy;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommGroupPolicy;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommNotificationDispatcher;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommSensitiveWordFilter;
 import org.springframework.context.annotation.Bean;
@@ -66,5 +69,20 @@ public class CommDomainConfig {
     @Bean
     public Clock commClock() {
         return Clock.systemUTC();
+    }
+
+    /**
+     * 群组访问策略（成员/角色/群状态前置校验）
+     *
+     * @param groupRepository  群组仓储
+     * @param memberRepository 群成员仓储
+     * @param commClock        UTC 时钟
+     * @return 策略
+     */
+    @Bean
+    public CommGroupPolicy commGroupPolicy(CommGroupRepository groupRepository,
+                                           CommGroupMemberRepository memberRepository,
+                                           Clock commClock) {
+        return new CommGroupPolicy(groupRepository, memberRepository, commClock);
     }
 }

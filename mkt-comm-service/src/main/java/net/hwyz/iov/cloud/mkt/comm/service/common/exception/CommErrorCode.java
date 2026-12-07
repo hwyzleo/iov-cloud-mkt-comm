@@ -109,7 +109,57 @@ public enum CommErrorCode implements ErrorCode {
     /**
      * 被拉黑关系阻断可见或互动（不泄露对方内容）
      */
-    COMM_BLOCKED("104018", "对方已将你拉黑或你已拉黑对方");
+    COMM_BLOCKED("104018", "对方已将你拉黑或你已拉黑对方"),
+
+    /**
+     * 群组不存在或已解散
+     */
+    COMM_GROUP_NOT_FOUND("104019", "群组不存在或已解散"),
+
+    /**
+     * 非群成员
+     */
+    COMM_GROUP_NOT_MEMBER("104020", "非群成员，无权访问或操作"),
+
+    /**
+     * 已是群成员
+     */
+    COMM_GROUP_ALREADY_MEMBER("104021", "已是群成员"),
+
+    /**
+     * 群组不允许加入（私密 / 封禁 / 邀请制未受邀）
+     */
+    COMM_GROUP_JOIN_NOT_ALLOWED("104022", "该群组不允许加入"),
+
+    /**
+     * 群成员已达上限
+     */
+    COMM_GROUP_FULL("104023", "群成员已达上限"),
+
+    /**
+     * 群组已封禁
+     */
+    COMM_GROUP_BANNED("104024", "群组已封禁"),
+
+    /**
+     * 群内禁言中
+     */
+    COMM_GROUP_MEMBER_MUTED("104025", "你在本群处于禁言状态"),
+
+    /**
+     * 非群主/管理员
+     */
+    COMM_GROUP_PERMISSION_DENIED("104026", "非群主或管理员，无权执行该操作"),
+
+    /**
+     * 加入申请不存在或已处理
+     */
+    COMM_GROUP_JOIN_REQUEST_NOT_FOUND("104027", "加入申请不存在或已处理"),
+
+    /**
+     * 群组已解散
+     */
+    COMM_GROUP_ALREADY_DISBANDED("104028", "群组已解散");
 
     private final String code;
     private final String message;

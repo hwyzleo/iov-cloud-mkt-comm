@@ -40,5 +40,20 @@ public enum NotificationType {
     /**
      * 举报处理结果
      */
-    REPORT_RESULT
+    REPORT_RESULT,
+
+    /**
+     * 新的群组加入申请（通知群主/管理员，MKT-COMM-DSN-CR-002 US-029）
+     */
+    GROUP_JOIN_REQUEST,
+
+    /**
+     * 群组加入申请结果（通知申请人，MKT-COMM-DSN-CR-002 US-029）
+     */
+    GROUP_JOIN_RESULT,
+
+    /**
+     * 群成员处置（被移除/群禁言/转让群主等，MKT-COMM-DSN-CR-002 US-032）
+     */
+    GROUP_MEMBER_ACTION
 }

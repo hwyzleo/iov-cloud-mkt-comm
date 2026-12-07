@@ -5,6 +5,12 @@ import net.hwyz.iov.cloud.mkt.comm.service.common.enums.BanType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.CommentStatus;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.EnabledStatus;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.FavoriteVisibility;
+import net.hwyz.iov.cloud.mkt.comm.service.common.enums.GroupJoinMode;
+import net.hwyz.iov.cloud.mkt.comm.service.common.enums.GroupJoinRequestStatus;
+import net.hwyz.iov.cloud.mkt.comm.service.common.enums.GroupMemberRole;
+import net.hwyz.iov.cloud.mkt.comm.service.common.enums.GroupMemberStatus;
+import net.hwyz.iov.cloud.mkt.comm.service.common.enums.GroupStatus;
+import net.hwyz.iov.cloud.mkt.comm.service.common.enums.GroupType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.NotificationType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.PostStatus;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.ProfileVisibility;
@@ -14,6 +20,9 @@ import net.hwyz.iov.cloud.mkt.comm.service.common.enums.SensitiveLevel;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.TargetType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.TopicStatus;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommComment;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommGroup;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommGroupJoinRequest;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommGroupMember;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommNotification;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPost;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPostImage;
@@ -24,6 +33,9 @@ import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommTopic;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommUserBan;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommUserPrivacy;
 import net.hwyz.iov.cloud.mkt.comm.service.infrastructure.persistence.po.CommCommentPo;
+import net.hwyz.iov.cloud.mkt.comm.service.infrastructure.persistence.po.CommGroupJoinRequestPo;
+import net.hwyz.iov.cloud.mkt.comm.service.infrastructure.persistence.po.CommGroupMemberPo;
+import net.hwyz.iov.cloud.mkt.comm.service.infrastructure.persistence.po.CommGroupPo;
 import net.hwyz.iov.cloud.mkt.comm.service.infrastructure.persistence.po.CommNotificationPo;
 import net.hwyz.iov.cloud.mkt.comm.service.infrastructure.persistence.po.CommPostImagePo;
 import net.hwyz.iov.cloud.mkt.comm.service.infrastructure.persistence.po.CommPostPo;
@@ -54,6 +66,8 @@ public final class CommConverter {
         po.setUserId(domain.getUserId());
         po.setContent(domain.getContent());
         po.setRepostOfPostId(domain.getRepostOfPostId());
+        po.setGroupId(domain.getGroupId() == null ? "" : domain.getGroupId());
+        po.setGroupPinned(Boolean.TRUE.equals(domain.getGroupPinned()) ? 1 : 0);
         po.setStatus(domain.getStatus() == null ? null : domain.getStatus().name());
         po.setPreOfflineStatus(domain.getPreOfflineStatus() == null ? null : domain.getPreOfflineStatus().name());
         po.setSensitiveHit(Boolean.TRUE.equals(domain.getSensitiveHit()) ? 1 : 0);
@@ -74,6 +88,8 @@ public final class CommConverter {
                 .userId(po.getUserId())
                 .content(po.getContent())
                 .repostOfPostId(po.getRepostOfPostId())
+                .groupId(po.getGroupId())
+                .groupPinned(po.getGroupPinned() != null && po.getGroupPinned() == 1)
                 .status(po.getStatus() == null ? null : PostStatus.valueOf(po.getStatus()))
                 .preOfflineStatus(po.getPreOfflineStatus() == null ? null : PostStatus.valueOf(po.getPreOfflineStatus()))
                 .sensitiveHit(po.getSensitiveHit() != null && po.getSensitiveHit() == 1)
@@ -350,6 +366,116 @@ public final class CommConverter {
                 .commentCount(po.getCommentCount() == null ? 0L : po.getCommentCount())
                 .favoriteCount(po.getFavoriteCount() == null ? 0L : po.getFavoriteCount())
                 .shareCount(po.getShareCount() == null ? 0L : po.getShareCount())
+                .build();
+    }
+
+    public static CommGroupPo fromDomain(CommGroup domain) {
+        CommGroupPo po = new CommGroupPo();
+        po.setId(domain.getId());
+        po.setGroupId(domain.getGroupId());
+        po.setName(domain.getName());
+        po.setGroupType(domain.getGroupType() == null ? null : domain.getGroupType().name());
+        po.setVehicleSeriesId(domain.getVehicleSeriesId());
+        po.setDescription(domain.getDescription());
+        po.setAvatar(domain.getAvatar());
+        po.setJoinMode(domain.getJoinMode() == null ? null : domain.getJoinMode().name());
+        po.setMemberLimit(domain.getMemberLimit());
+        po.setMemberCount(domain.getMemberCount());
+        po.setOwnerId(domain.getOwnerId());
+        po.setStatus(domain.getStatus() == null ? null : domain.getStatus().name());
+        po.setCreateBy(domain.getCreateBy());
+        po.setCreateTime(domain.getCreateTime());
+        po.setModifyBy(domain.getModifyBy());
+        po.setModifyTime(domain.getModifyTime());
+        return po;
+    }
+
+    public static CommGroup toDomain(CommGroupPo po) {
+        return CommGroup.builder()
+                .id(po.getId() == null ? 0L : po.getId())
+                .groupId(po.getGroupId())
+                .name(po.getName())
+                .groupType(po.getGroupType() == null ? null : GroupType.valueOf(po.getGroupType()))
+                .vehicleSeriesId(po.getVehicleSeriesId())
+                .description(po.getDescription())
+                .avatar(po.getAvatar())
+                .joinMode(po.getJoinMode() == null ? null : GroupJoinMode.valueOf(po.getJoinMode()))
+                .memberLimit(po.getMemberLimit() == null ? 0 : po.getMemberLimit())
+                .memberCount(po.getMemberCount() == null ? 0 : po.getMemberCount())
+                .ownerId(po.getOwnerId())
+                .status(po.getStatus() == null ? null : GroupStatus.valueOf(po.getStatus()))
+                .createBy(po.getCreateBy())
+                .createTime(po.getCreateTime())
+                .modifyBy(po.getModifyBy())
+                .modifyTime(po.getModifyTime())
+                .build();
+    }
+
+    public static CommGroupMemberPo fromDomain(CommGroupMember domain) {
+        CommGroupMemberPo po = new CommGroupMemberPo();
+        po.setId(domain.getId());
+        po.setMemberId(domain.getMemberId());
+        po.setGroupId(domain.getGroupId());
+        po.setUserId(domain.getUserId());
+        po.setRole(domain.getRole() == null ? null : domain.getRole().name());
+        po.setStatus(domain.getStatus() == null ? null : domain.getStatus().name());
+        po.setMutedUntil(domain.getMutedUntil());
+        po.setJoinedAt(domain.getJoinedAt());
+        po.setCreateBy(domain.getCreateBy());
+        po.setCreateTime(domain.getCreateTime());
+        po.setModifyBy(domain.getModifyBy());
+        po.setModifyTime(domain.getModifyTime());
+        return po;
+    }
+
+    public static CommGroupMember toDomain(CommGroupMemberPo po) {
+        return CommGroupMember.builder()
+                .id(po.getId() == null ? 0L : po.getId())
+                .memberId(po.getMemberId())
+                .groupId(po.getGroupId())
+                .userId(po.getUserId())
+                .role(po.getRole() == null ? null : GroupMemberRole.valueOf(po.getRole()))
+                .status(po.getStatus() == null ? null : GroupMemberStatus.valueOf(po.getStatus()))
+                .mutedUntil(po.getMutedUntil())
+                .joinedAt(po.getJoinedAt())
+                .createBy(po.getCreateBy())
+                .createTime(po.getCreateTime())
+                .modifyBy(po.getModifyBy())
+                .modifyTime(po.getModifyTime())
+                .build();
+    }
+
+    public static CommGroupJoinRequestPo fromDomain(CommGroupJoinRequest domain) {
+        CommGroupJoinRequestPo po = new CommGroupJoinRequestPo();
+        po.setId(domain.getId());
+        po.setRequestId(domain.getRequestId());
+        po.setGroupId(domain.getGroupId());
+        po.setUserId(domain.getUserId());
+        po.setStatus(domain.getStatus() == null ? null : domain.getStatus().name());
+        po.setApplyReason(domain.getApplyReason());
+        po.setHandler(domain.getHandler());
+        po.setHandleTime(domain.getHandleTime());
+        po.setCreateBy(domain.getCreateBy());
+        po.setCreateTime(domain.getCreateTime());
+        po.setModifyBy(domain.getModifyBy());
+        po.setModifyTime(domain.getModifyTime());
+        return po;
+    }
+
+    public static CommGroupJoinRequest toDomain(CommGroupJoinRequestPo po) {
+        return CommGroupJoinRequest.builder()
+                .id(po.getId() == null ? 0L : po.getId())
+                .requestId(po.getRequestId())
+                .groupId(po.getGroupId())
+                .userId(po.getUserId())
+                .status(po.getStatus() == null ? null : GroupJoinRequestStatus.valueOf(po.getStatus()))
+                .applyReason(po.getApplyReason())
+                .handler(po.getHandler())
+                .handleTime(po.getHandleTime())
+                .createBy(po.getCreateBy())
+                .createTime(po.getCreateTime())
+                .modifyBy(po.getModifyBy())
+                .modifyTime(po.getModifyTime())
                 .build();
     }
 }

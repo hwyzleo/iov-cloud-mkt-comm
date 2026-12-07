@@ -24,6 +24,7 @@ class MobileCommRouteContractTest {
     @DisplayName("全部手机端控制器以 /api/mobile/comm/v1 为前缀")
     void 前缀统一() {
         assertBase(MobileCommPostController.class, PREFIX);
+        assertBase(MobileCommGroupController.class, PREFIX);
         assertBase(MobileCommCommentController.class, PREFIX + "/comment");
         assertBase(MobileCommInteractionController.class, PREFIX);
         assertBase(MobileCommFeedController.class, PREFIX);

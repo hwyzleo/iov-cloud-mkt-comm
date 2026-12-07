@@ -34,6 +34,11 @@ public class CommPostQuery {
 
     private String topicId;
 
+    /**
+     * 群组标识（群内信息流过滤，MKT-COMM-DSN-CR-002 US-031）
+     */
+    private String groupId;
+
     private String keyword;
 
     private Collection<String> excludeUserIds;
@@ -50,4 +55,9 @@ public class CommPostQuery {
      * 是否按发布时间倒序（默认是）
      */
     private boolean latestFirst = true;
+
+    /**
+     * 是否按热度（浏览+点赞+评论）优先排序（探索页信息流只读接口）
+     */
+    private boolean hotFirst;
 }

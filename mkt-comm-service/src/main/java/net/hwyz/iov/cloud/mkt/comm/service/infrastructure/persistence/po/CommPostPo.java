@@ -36,6 +36,12 @@ public class CommPostPo implements Serializable {
     @TableField("repost_of_post_id")
     private String repostOfPostId;
 
+    @TableField("group_id")
+    private String groupId;
+
+    @TableField("group_pinned")
+    private Integer groupPinned;
+
     @TableField("status")
     private String status;
 

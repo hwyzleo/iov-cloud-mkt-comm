@@ -31,3 +31,7 @@ comm:
   image-max-size-bytes: ${COMM_IMAGE_MAX_SIZE_BYTES:10485760}
   page-size-default: ${COMM_PAGE_SIZE_DEFAULT:10}
   page-size-max: ${COMM_PAGE_SIZE_MAX:50}
+  # 群组（MKT-COMM-DSN-CR-002）：成员上限默认 500，支持单群覆盖；禁言单次最长 30 天
+  group-member-limit-default: ${COMM_GROUP_MEMBER_LIMIT_DEFAULT:500}
+  group-member-limit-max: ${COMM_GROUP_MEMBER_LIMIT_MAX:5000}
+  group-mute-max-minutes: ${COMM_GROUP_MUTE_MAX_MINUTES:43200}

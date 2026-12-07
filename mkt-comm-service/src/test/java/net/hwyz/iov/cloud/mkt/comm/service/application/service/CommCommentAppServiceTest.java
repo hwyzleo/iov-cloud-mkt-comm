@@ -16,6 +16,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommLikeRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommPostRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommPostStatRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommBanPolicy;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommGroupPolicy;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommNotificationDispatcher;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommSensitiveWordFilter;
 import net.hwyz.iov.cloud.mkt.comm.service.infrastructure.config.CommProperties;
@@ -70,6 +71,8 @@ class CommCommentAppServiceTest {
     @Mock
     private CommBanPolicy banPolicy;
     @Mock
+    private CommGroupPolicy groupPolicy;
+    @Mock
     private CommNotificationDispatcher notificationDispatcher;
 
     private CommCommentAppService commentAppService;
@@ -77,8 +80,8 @@ class CommCommentAppServiceTest {
     @BeforeEach
     void setUp() {
         commentAppService = new CommCommentAppService(commentRepository, postRepository, postStatRepository,
-                likeRepository, blockRepository, sensitiveWordFilter, banPolicy, notificationDispatcher,
-                new CommProperties(), Clock.fixed(NOW, ZoneOffset.UTC));
+                likeRepository, blockRepository, sensitiveWordFilter, banPolicy, groupPolicy,
+                notificationDispatcher, new CommProperties(), Clock.fixed(NOW, ZoneOffset.UTC));
         when(postRepository.findByPostId("cp_1")).thenReturn(Optional.of(CommPost.builder()
                 .postId("cp_1").userId("u1").status(PostStatus.PUBLISHED).build()));
     }

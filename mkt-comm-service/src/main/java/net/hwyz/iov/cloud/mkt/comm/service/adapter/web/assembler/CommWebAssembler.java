@@ -6,6 +6,12 @@ import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommBatchRevie
 import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommCommentCreateRequest;
 import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommFavoriteRequest;
 import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommFollowRequest;
+import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommGroupCreateRequest;
+import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommGroupJoinApplyRequest;
+import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommGroupJoinHandleRequest;
+import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommGroupMuteRequest;
+import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommGroupTransferRequest;
+import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommGroupUpdateRequest;
 import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommHandleReportRequest;
 import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommLikeRequest;
 import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommNotificationReadRequest;
@@ -22,6 +28,8 @@ import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommBanCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommCommentCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommFavoriteCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommFollowCmd;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommGroupActionCmd;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommGroupCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommNotificationReadCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommPostCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommPrivacyCmd;
@@ -33,6 +41,8 @@ import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommTopicCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.BanType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.EnabledStatus;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.FavoriteVisibility;
+import net.hwyz.iov.cloud.mkt.comm.service.common.enums.GroupJoinMode;
+import net.hwyz.iov.cloud.mkt.comm.service.common.enums.GroupType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.ProfileVisibility;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.ReportHandleResult;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.SensitiveLevel;
@@ -73,6 +83,80 @@ public final class CommWebAssembler {
                 .postId(postId)
                 .content(request.getContent())
                 .images(request.getImages())
+                .operator(userId)
+                .build();
+    }
+
+    public static CommGroupCmd toGroupCmd(CommGroupCreateRequest request, String operator) {
+        return CommGroupCmd.builder()
+                .name(request.getName())
+                .groupType(CommGuard.parseEnum(request.getGroupType(), GroupType.class, null, "groupType"))
+                .vehicleSeriesId(request.getVehicleSeriesId())
+                .description(request.getDescription())
+                .avatar(request.getAvatar())
+                .joinMode(CommGuard.parseEnum(request.getJoinMode(), GroupJoinMode.class, null, "joinMode"))
+                .memberLimit(request.getMemberLimit())
+                .ownerId(request.getOwnerId())
+                .operator(operator)
+                .build();
+    }
+
+    public static CommGroupCmd toGroupCmd(String groupId, CommGroupUpdateRequest request, String operator) {
+        return CommGroupCmd.builder()
+                .groupId(groupId)
+                .name(request.getName())
+                .groupType(CommGuard.parseEnum(request.getGroupType(), GroupType.class, null, "groupType"))
+                .vehicleSeriesId(request.getVehicleSeriesId())
+                .description(request.getDescription())
+                .avatar(request.getAvatar())
+                .joinMode(CommGuard.parseEnum(request.getJoinMode(), GroupJoinMode.class, null, "joinMode"))
+                .memberLimit(request.getMemberLimit())
+                .operator(operator)
+                .build();
+    }
+
+    public static CommGroupActionCmd toJoinCmd(String groupId, CommGroupJoinApplyRequest request, String userId) {
+        return CommGroupActionCmd.builder()
+                .groupId(groupId)
+                .reason(request == null ? null : request.getApplyReason())
+                .operator(userId)
+                .build();
+    }
+
+    public static CommGroupActionCmd toTargetCmd(String groupId, String targetUserId, String userId) {
+        return CommGroupActionCmd.builder()
+                .groupId(groupId)
+                .targetUserId(targetUserId)
+                .operator(userId)
+                .build();
+    }
+
+    public static CommGroupActionCmd toMuteCmd(String groupId, String targetUserId,
+                                               CommGroupMuteRequest request, String userId) {
+        return CommGroupActionCmd.builder()
+                .groupId(groupId)
+                .targetUserId(targetUserId)
+                .durationMinutes(request.getDurationMinutes())
+                .operator(userId)
+                .build();
+    }
+
+    public static CommGroupActionCmd toTransferCmd(String groupId, CommGroupTransferRequest request,
+                                                   String userId) {
+        return CommGroupActionCmd.builder()
+                .groupId(groupId)
+                .targetUserId(request.getTargetUserId())
+                .operator(userId)
+                .build();
+    }
+
+    public static CommGroupActionCmd toHandleCmd(String groupId, String requestId,
+                                                 CommGroupJoinHandleRequest request, String userId) {
+        return CommGroupActionCmd.builder()
+                .groupId(groupId)
+                .requestId(requestId)
+                .approved(request.getApproved())
+                .reason(request.getReason())
                 .operator(userId)
                 .build();
     }

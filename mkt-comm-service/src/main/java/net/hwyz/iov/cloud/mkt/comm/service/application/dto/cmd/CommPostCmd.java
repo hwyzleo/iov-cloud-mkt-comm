@@ -30,6 +30,11 @@ public class CommPostCmd {
     private String repostOfPostId;
 
     /**
+     * 群组标识（群内发帖时必填，MKT-COMM-DSN-CR-002 US-031）
+     */
+    private String groupId;
+
+    /**
      * 当前登录用户（作者）
      */
     private String operator;

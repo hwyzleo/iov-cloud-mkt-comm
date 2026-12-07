@@ -48,4 +48,19 @@ public class CommProperties {
      * 最大页大小
      */
     private int pageSizeMax = 50;
+
+    /**
+     * 群成员上限全局默认值（单群 member_limit 可覆盖，MKT-COMM-DSN-CR-002 修订补充 1）
+     */
+    private int groupMemberLimitDefault = 500;
+
+    /**
+     * 群成员上限允许的最大值（防止误配超大群）
+     */
+    private int groupMemberLimitMax = 5000;
+
+    /**
+     * 群禁言单次最长时长（分钟，默认 30 天）
+     */
+    private int groupMuteMaxMinutes = 43200;
 }

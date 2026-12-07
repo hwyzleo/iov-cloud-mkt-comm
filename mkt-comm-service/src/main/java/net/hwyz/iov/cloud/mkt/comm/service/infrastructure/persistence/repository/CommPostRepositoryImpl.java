@@ -124,6 +124,18 @@ public class CommPostRepositoryImpl implements CommPostRepository {
     }
 
     @Override
+    public int updateGroupPinned(String postId, String groupId, boolean pinned, String operator, Instant now) {
+        UpdateWrapper<CommPostPo> wrapper = new UpdateWrapper<>();
+        wrapper.eq("post_id", postId)
+                .eq("group_id", groupId)
+                .ne("status", PostStatus.DELETED.name())
+                .set("group_pinned", pinned ? 1 : 0)
+                .set("modify_by", operator)
+                .set("modify_time", now);
+        return postMapper.update(null, wrapper);
+    }
+
+    @Override
     public CommPage<CommPost> search(CommPostQuery query) {
         QueryWrapper<CommPostPo> wrapper = new QueryWrapper<>();
         if (query.getStatus() != null) {
@@ -144,6 +156,9 @@ public class CommPostRepositoryImpl implements CommPostRepository {
             wrapper.apply("post_id IN (SELECT post_id FROM comm_post_topic WHERE topic_id = {0})",
                     query.getTopicId().trim());
         }
+        if (StringUtils.hasText(query.getGroupId())) {
+            wrapper.eq("group_id", query.getGroupId().trim());
+        }
         if (StringUtils.hasText(query.getKeyword())) {
             wrapper.like("content", query.getKeyword().trim());
         }
@@ -156,7 +171,15 @@ public class CommPostRepositoryImpl implements CommPostRepository {
         if (query.getEndTime() != null) {
             wrapper.le("create_time", query.getEndTime());
         }
-        if (query.isLatestFirst()) {
+        if (query.isHotFirst()) {
+            // 探索页信息流：按浏览 + 点赞 + 评论的轻量综合热度排序（不引入推荐算法，US-034）
+            wrapper.last("ORDER BY (SELECT IFNULL(s.like_count, 0) + IFNULL(s.comment_count, 0) * 2"
+                    + " + IFNULL(s.view_count, 0) FROM comm_post_stat s WHERE s.post_id = comm_post.post_id)"
+                    + " DESC, create_time DESC, id DESC");
+        } else if (StringUtils.hasText(query.getGroupId())) {
+            // 群内信息流：群内置顶优先，其余按发布时间倒序（US-032）
+            wrapper.orderByDesc("group_pinned").orderByDesc("create_time").orderByDesc("id");
+        } else if (query.isLatestFirst()) {
             wrapper.orderByDesc("create_time").orderByDesc("id");
         } else {
             wrapper.orderByAsc("create_time").orderByAsc("id");

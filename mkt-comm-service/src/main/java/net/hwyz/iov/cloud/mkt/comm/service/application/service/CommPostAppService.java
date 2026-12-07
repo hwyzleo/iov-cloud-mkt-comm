@@ -39,6 +39,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommPostStatReposit
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommPostTopicRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommTopicRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommBanPolicy;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommGroupPolicy;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommMentionParser;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommNotificationDispatcher;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommSensitiveWordFilter;
@@ -84,6 +85,7 @@ public class CommPostAppService {
     private final CommBlockRepository blockRepository;
     private final CommSensitiveWordFilter sensitiveWordFilter;
     private final CommBanPolicy banPolicy;
+    private final CommGroupPolicy groupPolicy;
     private final CommNotificationDispatcher notificationDispatcher;
     private final CommProperties properties;
     private final Clock commClock;
@@ -101,6 +103,12 @@ public class CommPostAppService {
         String content = normalizeContent(cmd.getContent());
         List<String> images = normalizeImages(cmd.getImages());
         String repostOf = StringUtils.hasText(cmd.getRepostOfPostId()) ? cmd.getRepostOfPostId().trim() : "";
+        String groupId = StringUtils.hasText(cmd.getGroupId())
+                ? CommGuard.requireText(cmd.getGroupId(), "群组标识", 64) : "";
+        if (!groupId.isEmpty()) {
+            // 群内发帖：正常群 + 在群成员 + 未被群禁言（MKT-COMM-DSN-CR-002 US-031）
+            groupPolicy.requireCanPublishInGroup(groupId, userId);
+        }
         if (content.isEmpty() && images.isEmpty() && repostOf.isEmpty()) {
             throw new CommException(CommErrorCode.COMM_CONTENT_EMPTY, "正文与图片不能同时为空");
         }
@@ -125,6 +133,8 @@ public class CommPostAppService {
                 .userId(userId)
                 .content(content)
                 .repostOfPostId(repostOf)
+                .groupId(groupId)
+                .groupPinned(false)
                 .status(PostStatus.PENDING_REVIEW)
                 .sensitiveHit(hit == SensitiveLevel.MANUAL)
                 .createBy(userId)
@@ -478,6 +488,11 @@ public class CommPostAppService {
         if (!mpt) {
             if (!post.getStatus().visible() && !self) {
                 throw new CommException(CommErrorCode.COMM_POST_NOT_FOUND, "帖子不存在或不可见: " + postId);
+            }
+            if (post.inGroup() && !self) {
+                // 群内帖子仅成员可见（MKT-COMM-DSN-CR-002 US-031）
+                String groupViewer = CommGuard.requireUserId(viewer);
+                groupPolicy.requireMember(post.getGroupId(), groupViewer);
             }
             if (!self && StringUtils.hasText(viewer)
                     && blockRepository.existsEither(viewer, post.getUserId())) {

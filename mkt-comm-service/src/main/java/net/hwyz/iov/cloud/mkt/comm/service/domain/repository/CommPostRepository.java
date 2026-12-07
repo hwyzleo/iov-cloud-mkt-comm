@@ -99,6 +99,18 @@ public interface CommPostRepository {
     int delete(String postId, Collection<PostStatus> expectedStatuses, String operator, Instant now);
 
     /**
+     * 群内置顶 / 取消置顶（仅群内帖子生效）
+     *
+     * @param postId   帖子标识
+     * @param groupId  群组标识
+     * @param pinned   是否置顶
+     * @param operator 操作人
+     * @param now      服务端时间
+     * @return 影响行数
+     */
+    int updateGroupPinned(String postId, String groupId, boolean pinned, String operator, Instant now);
+
+    /**
      * 帖子检索（物理分页）
      *
      * @param query 检索条件

@@ -20,6 +20,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommPostStatReposit
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommPostTopicRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommTopicRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommBanPolicy;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommGroupPolicy;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommNotificationDispatcher;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommSensitiveWordFilter;
 import net.hwyz.iov.cloud.mkt.comm.service.infrastructure.config.CommProperties;
@@ -50,6 +51,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -91,6 +93,8 @@ class CommPostAppServiceTest {
     @Mock
     private CommBanPolicy banPolicy;
     @Mock
+    private CommGroupPolicy groupPolicy;
+    @Mock
     private CommNotificationDispatcher notificationDispatcher;
 
     private CommPostAppService postAppService;
@@ -102,8 +106,8 @@ class CommPostAppServiceTest {
         properties = new CommProperties();
         postAppService = new CommPostAppService(postRepository, postImageRepository, postTopicRepository,
                 topicRepository, postStatRepository, commentRepository, likeRepository, favoriteRepository,
-                followRepository, blockRepository, sensitiveWordFilter, banPolicy, notificationDispatcher,
-                properties, Clock.fixed(NOW, ZoneOffset.UTC));
+                followRepository, blockRepository, sensitiveWordFilter, banPolicy, groupPolicy,
+                notificationDispatcher, properties, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     @Test
@@ -147,6 +151,46 @@ class CommPostAppServiceTest {
                 .operator("u1").content("含广告文案").build());
         assertEquals(PostStatus.PENDING_REVIEW.name(), view.getStatus());
         assertTrue(saved.get().getSensitiveHit());
+    }
+
+    @Test
+    @DisplayName("群内发帖：校验群成员/禁言/群状态并写入 groupId")
+    void 群内发帖() {
+        when(sensitiveWordFilter.match(anyString())).thenReturn(null);
+        AtomicReference<CommPost> saved = new AtomicReference<>();
+        doAnswer(invocation -> {
+            saved.set(invocation.getArgument(0));
+            return null;
+        }).when(postRepository).insert(any());
+        stubDetailLookup(() -> Optional.ofNullable(saved.get()));
+        CommPostView view = postAppService.create(CommPostCmd.builder()
+                .operator("u1").groupId("g1").content("群内动态").build());
+        verify(groupPolicy).requireCanPublishInGroup("g1", "u1");
+        assertEquals("g1", saved.get().getGroupId());
+        assertEquals("g1", view.getGroupId());
+    }
+
+    @Test
+    @DisplayName("群内发帖：群禁言中拒绝提交")
+    void 群内禁言拒绝发帖() {
+        doThrow(new CommException(CommErrorCode.COMM_GROUP_MEMBER_MUTED, "禁言中"))
+                .when(groupPolicy).requireCanPublishInGroup("g1", "u1");
+        CommException exception = assertThrows(CommException.class, () -> postAppService.create(
+                CommPostCmd.builder().operator("u1").groupId("g1").content("群内动态").build()));
+        assertEquals(CommErrorCode.COMM_GROUP_MEMBER_MUTED.getCode(), exception.getErrorCode().getCode());
+        verify(postRepository, never()).insert(any());
+    }
+
+    @Test
+    @DisplayName("群内帖子详情：非群成员拒绝访问")
+    void 非成员不可查看群帖详情() {
+        when(postRepository.findByPostId("cp_1")).thenReturn(Optional.of(
+                post("cp_1", "u1", PostStatus.PUBLISHED).toBuilder().groupId("g1").build()));
+        doThrow(new CommException(CommErrorCode.COMM_GROUP_NOT_MEMBER, "非群成员"))
+                .when(groupPolicy).requireMember("g1", "u2");
+        CommException exception = assertThrows(CommException.class,
+                () -> postAppService.detail("u2", "cp_1"));
+        assertEquals(CommErrorCode.COMM_GROUP_NOT_MEMBER.getCode(), exception.getErrorCode().getCode());
     }
 
     @Test

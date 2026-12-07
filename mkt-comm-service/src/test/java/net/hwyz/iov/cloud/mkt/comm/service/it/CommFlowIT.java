@@ -2,10 +2,12 @@ package net.hwyz.iov.cloud.mkt.comm.service.it;
 
 import com.baomidou.mybatisplus.autoconfigure.MybatisPlusAutoConfiguration;
 import com.baomidou.mybatisplus.autoconfigure.MybatisPlusLanguageDriverAutoConfiguration;
+import net.hwyz.iov.cloud.edd.mdm.api.vo.response.CarLineResponse;
 import net.hwyz.iov.cloud.edd.oss.api.service.ImageService;
 import net.hwyz.iov.cloud.framework.mysql.config.MyBatisMetaObjectHandler;
 import net.hwyz.iov.cloud.framework.mysql.config.MyBatisPlusConfig;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommCommentCmd;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommGroupCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommFavoriteCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommFollowCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommBanCmd;
@@ -17,11 +19,15 @@ import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommReportCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommReviewCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommTargetCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommCommentView;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommGroupView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPageView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPostDetailView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPostView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommCommentAppService;
+import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommDiscoverAppService;
 import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommFeedAppService;
+import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommGroupAppService;
+import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommGroupMemberAppService;
 import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommInteractionAppService;
 import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommNotificationAppService;
 import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommDashboardAppService;
@@ -34,6 +40,8 @@ import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommReportAppServ
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.BanType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.EnabledStatus;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.FavoriteVisibility;
+import net.hwyz.iov.cloud.mkt.comm.service.common.enums.GroupJoinMode;
+import net.hwyz.iov.cloud.mkt.comm.service.common.enums.GroupType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.NotificationType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.PostStatus;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.ProfileVisibility;
@@ -43,6 +51,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.common.enums.SensitiveLevel;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.TargetType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.exception.CommErrorCode;
 import net.hwyz.iov.cloud.mkt.comm.service.common.exception.CommException;
+import net.hwyz.iov.cloud.mkt.comm.service.infrastructure.external.MdmCarLineClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -69,6 +78,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.when;
 
 /**
  * 社区全链路真实 MySQL 集成测试（MKT-COMM-DSN-CR-001 / AT-001～AT-006）。
@@ -142,13 +152,28 @@ class CommFlowIT {
     private CommDashboardAppService dashboardAppService;
 
     @Autowired
+    private CommGroupAppService groupAppService;
+
+    @Autowired
+    private CommGroupMemberAppService groupMemberAppService;
+
+    @Autowired
+    private CommDiscoverAppService discoverAppService;
+
+    @Autowired
     private JdbcTemplate jdbcTemplate;
 
     @MockBean
     private ImageService imageService;
 
+    @MockBean
+    private MdmCarLineClient mdmCarLineClient;
+
     @BeforeEach
     void cleanUp() {
+        jdbcTemplate.update("DELETE FROM comm_group_join_request");
+        jdbcTemplate.update("DELETE FROM comm_group_member");
+        jdbcTemplate.update("DELETE FROM comm_group");
         jdbcTemplate.update("DELETE FROM comm_notification");
         jdbcTemplate.update("DELETE FROM comm_report");
         jdbcTemplate.update("DELETE FROM comm_like");
@@ -171,7 +196,8 @@ class CommFlowIT {
     void 迁移建表() {
         String[] tables = {"comm_post", "comm_post_image", "comm_topic", "comm_post_topic", "comm_comment",
                 "comm_like", "comm_follow", "comm_favorite", "comm_block", "comm_notification",
-                "comm_report", "comm_post_stat", "comm_sensitive_word", "comm_user_ban", "comm_user_privacy"};
+                "comm_report", "comm_post_stat", "comm_sensitive_word", "comm_user_ban", "comm_user_privacy",
+                "comm_group", "comm_group_member", "comm_group_join_request"};
         for (String table : tables) {
             assertEquals(1, jdbcTemplate.queryForObject(
                     "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()"
@@ -182,6 +208,12 @@ class CommFlowIT {
         assertUnique("comm_favorite", "uk_favorite_user_post");
         assertUnique("comm_block", "uk_block_relation");
         assertUnique("comm_post_topic", "uk_post_topic");
+        assertUnique("comm_group_member", "uk_group_member");
+        assertUnique("comm_group_join_request", "uk_group_join_request");
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE()"
+                        + " AND table_name = 'comm_post' AND column_name IN ('group_id', 'group_pinned')",
+                Integer.class), 2, "comm_post 扩展群组字段");
     }
 
     @Test
@@ -380,6 +412,205 @@ class CommFlowIT {
         assertFalse(dashboard.getTrend().isEmpty());
         assertEquals(1, dashboard.getTrend().stream()
                 .filter(item -> item.getPostCount() > 0).count());
+    }
+
+    @Test
+    @DisplayName("AT-009：群组自由加入 → 群内发帖 → 群内信息流 → 置顶 → 退出")
+    void 群组自由加入与群内内容() {
+        CommGroupView group = createGroup("星舰 7 车友群", GroupType.CAR_FRIEND, GroupJoinMode.FREE, 10);
+        String groupId = group.getGroupId();
+        assertEquals(1, group.getMemberCount(), "建群占用群主名额");
+        assertEquals("星舰 7", group.getVehicleSeriesName(), "车系展示名来自 EDM-MDM 只读引用");
+
+        CommGroupView joined = groupMemberAppService.join("u1", groupId, null);
+        assertEquals("MEMBER", joined.getRelation());
+        assertEquals(2, joined.getMemberCount());
+        assertEquals(2, groupAppService.members("u1", groupId, 0, 10).getTotal());
+
+        CommPostView pending = groupAppService.createPost("u1", groupId,
+                CommPostCmd.builder().content("群内首发").build());
+        assertEquals(groupId, pending.getGroupId());
+        assertEquals(0, groupAppService.posts("u1", groupId, 0, 10).getTotal(), "先审后发：待审核不进入群内流");
+        CommPostView published = postAppService.review(CommReviewCmd.builder()
+                .targetId(pending.getPostId()).approved(true).operator(OPERATOR).build());
+
+        assertEquals(1, groupAppService.posts("u1", groupId, 0, 10).getTotal());
+        assertTrue(feedAppService.feed("u3", "LATEST", 0, 10).getItems().stream()
+                .anyMatch(item -> pending.getPostId().equals(item.getPostId())), "群内帖子同时进入全局信息流");
+
+        CommException notMember = assertThrows(CommException.class,
+                () -> groupAppService.posts("u2", groupId, 0, 10));
+        assertEquals(CommErrorCode.COMM_GROUP_NOT_MEMBER.getCode(), notMember.getErrorCode().getCode());
+        assertThrows(CommException.class, () -> postAppService.detail("u2", pending.getPostId()));
+        CommException notMemberPost = assertThrows(CommException.class,
+                () -> groupAppService.createPost("u2", groupId,
+                        CommPostCmd.builder().content("非成员发帖").build()));
+        assertEquals(CommErrorCode.COMM_GROUP_NOT_MEMBER.getCode(),
+                notMemberPost.getErrorCode().getCode());
+
+        groupAppService.pin(OPERATOR, groupId, published.getPostId(), true);
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT group_pinned FROM comm_post WHERE post_id = ?", Integer.class,
+                published.getPostId()));
+
+        groupMemberAppService.leave("u1", groupId);
+        assertEquals("NONE", groupAppService.detail("u1", groupId).getRelation());
+        assertEquals(1, groupAppService.detail(OPERATOR, groupId).getMemberCount());
+    }
+
+    @Test
+    @DisplayName("AT-010：审核制申请 → 群主通过/拒绝 → 通知落库")
+    void 群组审核制申请() {
+        CommGroupView group = createGroup("审核制兴趣圈", GroupType.INTEREST, GroupJoinMode.REVIEW, 10);
+        String groupId = group.getGroupId();
+
+        assertEquals("PENDING", groupMemberAppService.join("u1", groupId, "想加入").getRelation());
+        groupMemberAppService.join("u1", groupId, "重复申请");
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM comm_group_join_request WHERE group_id = ? AND user_id = 'u1'",
+                Integer.class, groupId), "重复申请复用同一行（唯一约束幂等）");
+        String requestId = jdbcTemplate.queryForObject(
+                "SELECT request_id FROM comm_group_join_request WHERE group_id = ? AND user_id = 'u1'",
+                String.class, groupId);
+
+        groupMemberAppService.handleJoinRequest(OPERATOR, groupId, requestId, true, null);
+        assertEquals("MEMBER", groupAppService.detail("u1", groupId).getRelation());
+        assertTrue(notificationAppService.list("u1", false, 0, 20).getItems().stream()
+                .anyMatch(item -> NotificationType.GROUP_JOIN_RESULT.name().equals(item.getType())),
+                "申请通过通知申请人");
+        assertTrue(notificationAppService.list(OPERATOR, false, 0, 20).getItems().stream()
+                .anyMatch(item -> NotificationType.GROUP_JOIN_REQUEST.name().equals(item.getType())),
+                "新申请通知群主/管理员");
+
+        assertEquals("PENDING", groupMemberAppService.join("u3", groupId, "也想加入").getRelation());
+        String rejectedRequestId = jdbcTemplate.queryForObject(
+                "SELECT request_id FROM comm_group_join_request WHERE group_id = ? AND user_id = 'u3'",
+                String.class, groupId);
+        groupMemberAppService.handleJoinRequest(OPERATOR, groupId, rejectedRequestId, false, "资料不全");
+        assertEquals("NONE", groupAppService.detail("u3", groupId).getRelation());
+        assertTrue(notificationAppService.list("u3", false, 0, 20).getItems().stream()
+                .anyMatch(item -> item.getContent() != null && item.getContent().contains("被拒绝")));
+        CommException handled = assertThrows(CommException.class,
+                () -> groupMemberAppService.handleJoinRequest(OPERATOR, groupId, rejectedRequestId, true, null));
+        assertEquals(CommErrorCode.COMM_GROUP_JOIN_REQUEST_NOT_FOUND.getCode(),
+                handled.getErrorCode().getCode());
+    }
+
+    @Test
+    @DisplayName("AT-011：群禁言 → 发帖拒绝；踢人、管理员、转让群主")
+    void 群成员管理与禁言() {
+        CommGroupView group = createGroup("管理兴趣圈", GroupType.INTEREST, GroupJoinMode.FREE, 10);
+        String groupId = group.getGroupId();
+        groupMemberAppService.join("u1", groupId, null);
+        groupMemberAppService.join("u2", groupId, null);
+
+        groupMemberAppService.muteMember(OPERATOR, groupId, "u1", 30);
+        CommException muted = assertThrows(CommException.class, () -> groupAppService.createPost(
+                "u1", groupId, CommPostCmd.builder().content("禁言期间发帖").build()));
+        assertEquals(CommErrorCode.COMM_GROUP_MEMBER_MUTED.getCode(), muted.getErrorCode().getCode());
+        groupMemberAppService.unmuteMember(OPERATOR, groupId, "u1");
+        groupAppService.createPost("u1", groupId, CommPostCmd.builder().content("解除后发帖").build());
+
+        groupMemberAppService.grantAdmin(OPERATOR, groupId, "u2");
+        assertEquals("ADMIN", groupAppService.detail("u2", groupId).getRelation());
+        groupMemberAppService.removeMember("u2", groupId, "u1");
+        assertEquals("NONE", groupAppService.detail("u1", groupId).getRelation());
+
+        groupMemberAppService.transferOwner(OPERATOR, groupId, "u2");
+        assertEquals("OWNER", groupAppService.detail("u2", groupId).getRelation());
+        assertEquals("ADMIN", groupAppService.detail(OPERATOR, groupId).getRelation());
+    }
+
+    @Test
+    @DisplayName("AT-012：封群/解封/强制解散与群主解散")
+    void 群组封禁与解散() {
+        CommGroupView group = createGroup("可封禁兴趣圈", GroupType.INTEREST, GroupJoinMode.FREE, 10);
+        String groupId = group.getGroupId();
+        groupMemberAppService.join("u1", groupId, null);
+        CommPostView pending = groupAppService.createPost("u1", groupId,
+                CommPostCmd.builder().content("存量内容").build());
+        postAppService.review(CommReviewCmd.builder()
+                .targetId(pending.getPostId()).approved(true).operator(OPERATOR).build());
+
+        groupAppService.ban(groupId, OPERATOR);
+        assertEquals("BANNED", groupAppService.detail(OPERATOR, groupId).getStatus());
+        CommException joinBanned = assertThrows(CommException.class,
+                () -> groupMemberAppService.join("u2", groupId, null));
+        assertEquals(CommErrorCode.COMM_GROUP_JOIN_NOT_ALLOWED.getCode(),
+                joinBanned.getErrorCode().getCode());
+        CommException postBanned = assertThrows(CommException.class, () -> groupAppService.createPost(
+                "u1", groupId, CommPostCmd.builder().content("封禁期发帖").build()));
+        assertEquals(CommErrorCode.COMM_GROUP_BANNED.getCode(), postBanned.getErrorCode().getCode());
+        assertEquals(1, groupAppService.posts("u1", groupId, 0, 10).getTotal(), "封禁后存量可查看");
+
+        groupAppService.unban(groupId, OPERATOR);
+        assertEquals("NORMAL", groupAppService.detail(OPERATOR, groupId).getStatus());
+        groupAppService.createPost("u1", groupId, CommPostCmd.builder().content("解封后发帖").build());
+
+        groupAppService.forceDisband(groupId, OPERATOR);
+        assertThrows(CommException.class, () -> groupAppService.detail(OPERATOR, groupId));
+        assertEquals(2, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM comm_group_member WHERE group_id = ? AND status = 'REMOVED'",
+                Integer.class, groupId), "强制解散解除全部成员关系（群主 + 成员）");
+
+        CommGroupView ownerGroup = createGroup("群主解散圈", GroupType.INTEREST, GroupJoinMode.FREE, 10);
+        groupMemberAppService.join("u1", ownerGroup.getGroupId(), null);
+        groupMemberAppService.disband(OPERATOR, ownerGroup.getGroupId());
+        assertEquals(2, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM comm_group_member WHERE group_id = ? AND status = 'QUIT'",
+                Integer.class, ownerGroup.getGroupId()), "群主解散成员关系标记退出（群主 + 成员）");
+        assertThrows(CommException.class,
+                () -> groupAppService.detail(OPERATOR, ownerGroup.getGroupId()));
+    }
+
+    @Test
+    @DisplayName("AT-013：运营群组管理列表（类型/状态筛选、含私密群）")
+    void 运营群组列表() {
+        CommGroupView carFriend = createGroup("运营车友群", GroupType.CAR_FRIEND, GroupJoinMode.FREE, 10);
+        createGroup("运营兴趣圈", GroupType.INTEREST, GroupJoinMode.FREE, 10);
+        createGroup("私密兴趣圈", GroupType.INTEREST, GroupJoinMode.PRIVATE, 10);
+
+        assertEquals(3, groupAppService.mptList(null, null, null, 0, 10).getTotal());
+        assertEquals(1, groupAppService.mptList("CAR_FRIEND", null, null, 0, 10).getTotal());
+        assertEquals(1, groupAppService.mptList("INTEREST", null, "运营", 0, 10).getTotal());
+        assertEquals(1, groupAppService.list(null, "INTEREST", null, 0, 10).getTotal(),
+                "用户端列表排除私密群");
+
+        groupAppService.ban(carFriend.getGroupId(), OPERATOR);
+        assertEquals(1, groupAppService.mptList(null, "BANNED", null, 0, 10).getTotal());
+    }
+
+    @Test
+    @DisplayName("AT-014：探索页只读服务（仅已发布、仅正常非私密群、物理分页）")
+    void 探索页只读服务() {
+        CommPostView published = publish(post("u1", "探索页帖子"));
+        postAppService.create(post("u1", "待审核不入流"));
+
+        var feed = discoverAppService.feed("latest", 0, 10);
+        assertEquals(1, feed.getTotal());
+        assertEquals(published.getPostId(), feed.getItems().get(0).getPostId());
+        assertEquals(1, discoverAppService.feed("hot", 0, 10).getTotal());
+
+        CommGroupView carFriend = createGroup("探索车友群", GroupType.CAR_FRIEND, GroupJoinMode.FREE, 10);
+        createGroup("探索兴趣圈", GroupType.INTEREST, GroupJoinMode.FREE, 10);
+        createGroup("探索私密圈", GroupType.INTEREST, GroupJoinMode.PRIVATE, 10);
+        assertEquals(2, discoverAppService.groups(null, 0, 10).getTotal(), "私密群不进入探索页");
+        assertEquals(1, discoverAppService.groups("CAR_FRIEND", 0, 10).getTotal());
+        assertEquals(carFriend.getGroupId(),
+                discoverAppService.groups("CAR_FRIEND", 0, 10).getItems().get(0).getGroupId());
+    }
+
+    private CommGroupView createGroup(String name, GroupType groupType, GroupJoinMode joinMode, int memberLimit) {
+        when(mdmCarLineClient.getByCode("CL_1")).thenReturn(CarLineResponse.builder()
+                .code("CL_1").name("星舰 7").build());
+        return groupAppService.create(CommGroupCmd.builder()
+                .operator(OPERATOR)
+                .name(name)
+                .groupType(groupType)
+                .vehicleSeriesId(groupType == GroupType.CAR_FRIEND ? "CL_1" : null)
+                .joinMode(joinMode)
+                .memberLimit(memberLimit)
+                .build());
     }
 
     private CommPostView publish(CommPostCmd cmd) {

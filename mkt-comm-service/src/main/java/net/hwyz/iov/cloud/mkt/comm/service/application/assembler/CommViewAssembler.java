@@ -2,6 +2,8 @@ package net.hwyz.iov.cloud.mkt.comm.service.application.assembler;
 
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommBanView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommCommentView;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommGroupMemberView;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommGroupView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommDashboardTrendView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommDashboardView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommNotificationView;
@@ -14,6 +16,8 @@ import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommStatView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommTopicView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommUserRefView;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommComment;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommGroup;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommGroupMember;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommDashboardStat;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommDashboardTrend;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommNotification;
@@ -28,6 +32,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommUserPrivacy;
 
 import java.util.List;
 import java.util.stream.Collectors;
+import java.time.Instant;
 
 /**
  * 社区应用层视图装配（显式转换，不泄漏持久化对象）。
@@ -68,6 +73,8 @@ public final class CommViewAssembler {
                 .rejectReason(post.getRejectReason())
                 .sensitiveHit(Boolean.TRUE.equals(post.getSensitiveHit()))
                 .repostOfPostId(post.getRepostOfPostId())
+                .groupId(post.getGroupId())
+                .groupPinned(Boolean.TRUE.equals(post.getGroupPinned()))
                 .originalDeleted(originalDeleted)
                 .stat(toStatView(stat))
                 .liked(liked)
@@ -199,6 +206,58 @@ public final class CommViewAssembler {
 
     public static CommUserRefView toUserRefView(String userId) {
         return CommUserRefView.builder().userId(userId).build();
+    }
+
+    /**
+     * 群组视图
+     *
+     * @param group            群组
+     * @param vehicleSeriesName 车系展示名（EDD-MDM 只读，可为空）
+     * @param relation         当前用户关系
+     * @param pendingRequestId 当前用户待审核申请标识
+     * @param mutedUntil       当前用户群禁言截止时间
+     * @return 群组视图
+     */
+    public static CommGroupView toGroupView(CommGroup group, String vehicleSeriesName, String relation,
+                                            String pendingRequestId, Instant mutedUntil) {
+        return CommGroupView.builder()
+                .groupId(group.getGroupId())
+                .name(group.getName())
+                .groupType(group.getGroupType() == null ? null : group.getGroupType().name())
+                .vehicleSeriesId(group.getVehicleSeriesId())
+                .vehicleSeriesName(vehicleSeriesName)
+                .description(group.getDescription())
+                .avatar(group.getAvatar())
+                .joinMode(group.getJoinMode() == null ? null : group.getJoinMode().name())
+                .memberLimit(group.getMemberLimit() == null ? 0 : group.getMemberLimit())
+                .memberCount(group.getMemberCount() == null ? 0 : group.getMemberCount())
+                .ownerId(group.getOwnerId())
+                .status(group.getStatus() == null ? null : group.getStatus().name())
+                .relation(relation)
+                .pendingRequestId(pendingRequestId)
+                .mutedUntil(mutedUntil)
+                .createdAt(group.getCreateTime())
+                .updatedAt(group.getModifyTime())
+                .build();
+    }
+
+    /**
+     * 群成员视图
+     *
+     * @param member 成员
+     * @param now    当前时间（判定禁言是否生效）
+     * @return 成员视图
+     */
+    public static CommGroupMemberView toGroupMemberView(CommGroupMember member, Instant now) {
+        return CommGroupMemberView.builder()
+                .memberId(member.getMemberId())
+                .userId(member.getUserId())
+                .role(member.getRole() == null ? null : member.getRole().name())
+                .status(member.getStatus() == null ? null : member.getStatus().name())
+                .muted(member.muted(now))
+                .mutedUntil(member.getMutedUntil())
+                .joinedAt(member.getJoinedAt())
+                .build();
     }
 
     public static CommDashboardTrendView toTrendView(CommDashboardTrend trend) {

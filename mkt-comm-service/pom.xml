@@ -51,6 +51,13 @@
             <version>${oss.version}</version>
         </dependency>
 
+        <!-- 车型主数据契约：车友群绑定车系经 EDD-MDM Feign 只读引用（MKT-COMM-DSN-CR-002） -->
+        <dependency>
+            <groupId>net.hwyz.iov.cloud.edd</groupId>
+            <artifactId>edd-mdm-api</artifactId>
+            <version>${mdm.version}</version>
+        </dependency>
+
         <!-- 数据库迁移：Flyway -->
         <dependency>
             <groupId>org.flywaydb</groupId>

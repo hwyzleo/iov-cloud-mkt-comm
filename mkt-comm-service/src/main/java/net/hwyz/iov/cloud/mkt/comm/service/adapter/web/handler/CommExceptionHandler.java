@@ -111,20 +111,30 @@ public class CommExceptionHandler {
         }
         if (CommErrorCode.COMM_NO_PERMISSION.getCode().equals(code)
                 || CommErrorCode.COMM_USER_BANNED.getCode().equals(code)
-                || CommErrorCode.COMM_BLOCKED.getCode().equals(code)) {
+                || CommErrorCode.COMM_BLOCKED.getCode().equals(code)
+                || CommErrorCode.COMM_GROUP_NOT_MEMBER.getCode().equals(code)
+                || CommErrorCode.COMM_GROUP_JOIN_NOT_ALLOWED.getCode().equals(code)
+                || CommErrorCode.COMM_GROUP_BANNED.getCode().equals(code)
+                || CommErrorCode.COMM_GROUP_MEMBER_MUTED.getCode().equals(code)
+                || CommErrorCode.COMM_GROUP_PERMISSION_DENIED.getCode().equals(code)) {
             return HttpStatus.FORBIDDEN;
         }
         if (CommErrorCode.COMM_POST_NOT_FOUND.getCode().equals(code)
                 || CommErrorCode.COMM_COMMENT_NOT_FOUND.getCode().equals(code)
                 || CommErrorCode.COMM_TOPIC_NOT_FOUND.getCode().equals(code)
-                || CommErrorCode.COMM_REPORT_NOT_FOUND.getCode().equals(code)) {
+                || CommErrorCode.COMM_REPORT_NOT_FOUND.getCode().equals(code)
+                || CommErrorCode.COMM_GROUP_NOT_FOUND.getCode().equals(code)
+                || CommErrorCode.COMM_GROUP_JOIN_REQUEST_NOT_FOUND.getCode().equals(code)) {
             return HttpStatus.NOT_FOUND;
         }
         if (CommErrorCode.COMM_DUPLICATE_OPERATION.getCode().equals(code)
                 || CommErrorCode.COMM_REVIEW_ALREADY_HANDLED.getCode().equals(code)
                 || CommErrorCode.COMM_SENSITIVE_WORD_CONFLICT.getCode().equals(code)
                 || CommErrorCode.COMM_TOPIC_BANNED.getCode().equals(code)
-                || CommErrorCode.COMM_STATE_CONFLICT.getCode().equals(code)) {
+                || CommErrorCode.COMM_STATE_CONFLICT.getCode().equals(code)
+                || CommErrorCode.COMM_GROUP_ALREADY_MEMBER.getCode().equals(code)
+                || CommErrorCode.COMM_GROUP_FULL.getCode().equals(code)
+                || CommErrorCode.COMM_GROUP_ALREADY_DISBANDED.getCode().equals(code)) {
             return HttpStatus.CONFLICT;
         }
         if (CommErrorCode.COMM_TEMPORARILY_UNAVAILABLE.getCode().equals(code)) {

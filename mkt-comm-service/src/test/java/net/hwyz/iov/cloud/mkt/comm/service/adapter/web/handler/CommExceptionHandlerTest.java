@@ -40,6 +40,17 @@ class CommExceptionHandlerTest {
         assertStatus(CommErrorCode.COMM_INVALID_ARGUMENT, HttpStatus.BAD_REQUEST);
         assertStatus(CommErrorCode.COMM_CONTENT_EMPTY, HttpStatus.BAD_REQUEST);
         assertStatus(CommErrorCode.COMM_SENSITIVE_HIT, HttpStatus.BAD_REQUEST);
+        // 群组错误码段 104019~104028（MKT-COMM-DSN-CR-002）
+        assertStatus(CommErrorCode.COMM_GROUP_NOT_FOUND, HttpStatus.NOT_FOUND);
+        assertStatus(CommErrorCode.COMM_GROUP_NOT_MEMBER, HttpStatus.FORBIDDEN);
+        assertStatus(CommErrorCode.COMM_GROUP_ALREADY_MEMBER, HttpStatus.CONFLICT);
+        assertStatus(CommErrorCode.COMM_GROUP_JOIN_NOT_ALLOWED, HttpStatus.FORBIDDEN);
+        assertStatus(CommErrorCode.COMM_GROUP_FULL, HttpStatus.CONFLICT);
+        assertStatus(CommErrorCode.COMM_GROUP_BANNED, HttpStatus.FORBIDDEN);
+        assertStatus(CommErrorCode.COMM_GROUP_MEMBER_MUTED, HttpStatus.FORBIDDEN);
+        assertStatus(CommErrorCode.COMM_GROUP_PERMISSION_DENIED, HttpStatus.FORBIDDEN);
+        assertStatus(CommErrorCode.COMM_GROUP_JOIN_REQUEST_NOT_FOUND, HttpStatus.NOT_FOUND);
+        assertStatus(CommErrorCode.COMM_GROUP_ALREADY_DISBANDED, HttpStatus.CONFLICT);
     }
 
     private void assertStatus(CommErrorCode errorCode, HttpStatus expected) {

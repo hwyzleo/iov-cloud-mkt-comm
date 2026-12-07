@@ -44,6 +44,16 @@ public class CommPostView {
     private String repostOfPostId;
 
     /**
+     * 所属群组标识（空串表示全局帖子）
+     */
+    private String groupId;
+
+    /**
+     * 群内置顶
+     */
+    private boolean groupPinned;
+
+    /**
      * 转发原帖已删除/不可见
      */
     private boolean originalDeleted;

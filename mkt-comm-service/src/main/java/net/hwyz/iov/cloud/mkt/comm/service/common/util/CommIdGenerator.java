@@ -85,4 +85,25 @@ public final class CommIdGenerator {
     public static String banId() {
         return "cban_" + IdUtil.nanoId(RANDOM_LENGTH);
     }
+
+    /**
+     * 群组标识（cg_）
+     */
+    public static String groupId() {
+        return "cg_" + IdUtil.nanoId(RANDOM_LENGTH);
+    }
+
+    /**
+     * 群成员标识（cgm_）
+     */
+    public static String groupMemberId() {
+        return "cgm_" + IdUtil.nanoId(RANDOM_LENGTH);
+    }
+
+    /**
+     * 群加入申请标识（cjr_）
+     */
+    public static String groupJoinRequestId() {
+        return "cjr_" + IdUtil.nanoId(RANDOM_LENGTH);
+    }
 }

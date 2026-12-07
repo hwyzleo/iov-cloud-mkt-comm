@@ -25,6 +25,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommLikeRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommPostRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommPostStatRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommBanPolicy;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommGroupPolicy;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommMentionParser;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommNotificationDispatcher;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommSensitiveWordFilter;
@@ -59,6 +60,7 @@ public class CommCommentAppService {
     private final CommBlockRepository blockRepository;
     private final CommSensitiveWordFilter sensitiveWordFilter;
     private final CommBanPolicy banPolicy;
+    private final CommGroupPolicy groupPolicy;
     private final CommNotificationDispatcher notificationDispatcher;
     private final CommProperties properties;
     private final Clock commClock;
@@ -75,6 +77,10 @@ public class CommCommentAppService {
         banPolicy.requireCanPublish(userId);
         String postId = CommGuard.requireText(cmd.getPostId(), "帖子标识", 64);
         CommPost post = requireVisiblePost(postId);
+        if (post.inGroup()) {
+            // 群内帖子评论：要求群成员且未被群禁言（MKT-COMM-DSN-CR-002 US-031）
+            groupPolicy.requireCanPublishInGroup(post.getGroupId(), userId);
+        }
         if (blockRepository.existsEither(userId, post.getUserId())) {
             throw new CommException(CommErrorCode.COMM_BLOCKED, "存在拉黑关系，不能评论");
         }

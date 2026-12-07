@@ -43,6 +43,16 @@ public class CommPost {
      */
     private String repostOfPostId;
 
+    /**
+     * 所属群组标识；空串表示全局帖子（MKT-COMM-DSN-CR-002 US-031）
+     */
+    private String groupId;
+
+    /**
+     * 群内置顶（仅群内信息流排序生效，MKT-COMM-DSN-CR-002 US-032）
+     */
+    private Boolean groupPinned;
+
     private PostStatus status;
 
     /**
@@ -96,6 +106,15 @@ public class CommPost {
      */
     public boolean repost() {
         return repostOfPostId != null && !repostOfPostId.isEmpty();
+    }
+
+    /**
+     * 是否群内帖子
+     *
+     * @return 是否群内帖子
+     */
+    public boolean inGroup() {
+        return groupId != null && !groupId.isEmpty();
     }
 
     /**

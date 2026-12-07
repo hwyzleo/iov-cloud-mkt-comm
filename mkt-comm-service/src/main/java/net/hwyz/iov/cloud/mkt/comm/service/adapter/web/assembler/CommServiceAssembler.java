@@ -1,0 +1,87 @@
+package net.hwyz.iov.cloud.mkt.comm.service.adapter.web.assembler;
+
+import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunityFeedItemResponse;
+import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunityFeedPageResponse;
+import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunityGroupItemResponse;
+import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunityGroupPageResponse;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommGroupView;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPageView;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPostView;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommStatView;
+
+import java.util.List;
+import java.util.stream.Collectors;
+
+/**
+ * 探索页只读服务出参装配（应用视图 → mkt-comm-api 契约 DTO）。
+ *
+ * @author hwyz_leo
+ */
+public final class CommServiceAssembler {
+
+    private CommServiceAssembler() {
+    }
+
+    /**
+     * 信息流分页出参
+     *
+     * @param page 应用分页视图
+     * @return API 分页出参
+     */
+    public static CommunityFeedPageResponse toFeedPage(CommPageView<CommPostView> page) {
+        List<CommunityFeedItemResponse> items = page.getItems() == null ? List.of()
+                : page.getItems().stream().map(CommServiceAssembler::toFeedItem).collect(Collectors.toList());
+        return CommunityFeedPageResponse.builder()
+                .total(page.getTotal())
+                .page(page.getPage())
+                .size(page.getSize())
+                .items(items)
+                .build();
+    }
+
+    /**
+     * 群组分页出参
+     *
+     * @param page 应用分页视图
+     * @return API 分页出参
+     */
+    public static CommunityGroupPageResponse toGroupPage(CommPageView<CommGroupView> page) {
+        List<CommunityGroupItemResponse> items = page.getItems() == null ? List.of()
+                : page.getItems().stream().map(CommServiceAssembler::toGroupItem).collect(Collectors.toList());
+        return CommunityGroupPageResponse.builder()
+                .total(page.getTotal())
+                .page(page.getPage())
+                .size(page.getSize())
+                .items(items)
+                .build();
+    }
+
+    private static CommunityFeedItemResponse toFeedItem(CommPostView view) {
+        CommStatView stat = view.getStat();
+        return CommunityFeedItemResponse.builder()
+                .postId(view.getPostId())
+                .userId(view.getUserId())
+                .content(view.getContent())
+                .images(view.getImages() == null ? List.of() : view.getImages())
+                .topics(view.getTopics() == null ? List.of() : view.getTopics())
+                .groupId(view.getGroupId() == null ? "" : view.getGroupId())
+                .viewCount(stat == null ? 0L : stat.getViewCount())
+                .likeCount(stat == null ? 0L : stat.getLikeCount())
+                .commentCount(stat == null ? 0L : stat.getCommentCount())
+                .createdAt(view.getCreatedAt())
+                .build();
+    }
+
+    private static CommunityGroupItemResponse toGroupItem(CommGroupView view) {
+        return CommunityGroupItemResponse.builder()
+                .groupId(view.getGroupId())
+                .name(view.getName())
+                .groupType(view.getGroupType())
+                .avatar(view.getAvatar())
+                .description(view.getDescription())
+                .memberCount(view.getMemberCount())
+                .vehicleSeriesId(view.getVehicleSeriesId())
+                .vehicleSeriesName(view.getVehicleSeriesName())
+                .build();
+    }
+}
