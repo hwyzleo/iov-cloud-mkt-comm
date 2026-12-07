@@ -18,6 +18,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommPrivacyCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommReportCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommReviewCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommTargetCmd;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommCursorView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommCommentView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommGroupView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPageView;
@@ -72,10 +73,14 @@ import org.springframework.context.annotation.FilterType;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
@@ -86,7 +91,7 @@ import static org.mockito.Mockito.when;
  * 执行方式（需要本地或 CI MySQL）：
  * <pre>
  * mvn test -Dit.mysql.password=&lt;password&gt; [-Dit.mysql.username=root] \
- *          [-Dit.mysql.host=127.0.0.1] [-Dit.mysql.db=db_comm_it]
+ *          [-Dit.mysql.host=127.0.0.1] [-Dit.mysql.port=3306] [-Dit.mysql.db=db_comm_it]
  * </pre>
  * 未提供密码时显式跳过（不伪造通过）。
  *
@@ -98,7 +103,7 @@ import static org.mockito.Mockito.when;
         properties = {
                 "spring.cloud.nacos.config.enabled=false",
                 "spring.cloud.nacos.discovery.enabled=false",
-                "spring.datasource.url=jdbc:mysql://${it.mysql.host:127.0.0.1}:3306/${it.mysql.db:db_comm_it}"
+                "spring.datasource.url=jdbc:mysql://${it.mysql.host:127.0.0.1}:${it.mysql.port:3306}/${it.mysql.db:db_comm_it}"
                         + "?useUnicode=true&characterEncoding=utf8&allowMultiQueries=true"
                         + "&allowPublicKeyRetrieval=true&useSSL=false&connectionTimeZone=UTC"
                         + "&forceConnectionTimeZoneToSession=true&preserveInstants=true&createDatabaseIfNotExist=true",
@@ -581,15 +586,17 @@ class CommFlowIT {
     }
 
     @Test
-    @DisplayName("AT-014：探索页只读服务（仅已发布、仅正常非私密群、物理分页）")
+    @DisplayName("AT-014：探索页只读服务（仅已发布、仅正常非私密群、群组 offset 分页）")
     void 探索页只读服务() {
         CommPostView published = publish(post("u1", "探索页帖子"));
         postAppService.create(post("u1", "待审核不入流"));
 
-        var feed = discoverAppService.feed("latest", 0, 10);
-        assertEquals(1, feed.getTotal());
+        CommCursorView<CommPostView> feed = discoverAppService.feed("latest", null, 10);
+        assertEquals(1, feed.getItems().size());
+        assertFalse(feed.isHasMore());
+        assertNull(feed.getNextCursor());
         assertEquals(published.getPostId(), feed.getItems().get(0).getPostId());
-        assertEquals(1, discoverAppService.feed("hot", 0, 10).getTotal());
+        assertEquals(1, discoverAppService.feed("hot", null, 10).getItems().size());
 
         CommGroupView carFriend = createGroup("探索车友群", GroupType.CAR_FRIEND, GroupJoinMode.FREE, 10);
         createGroup("探索兴趣圈", GroupType.INTEREST, GroupJoinMode.FREE, 10);
@@ -598,6 +605,68 @@ class CommFlowIT {
         assertEquals(1, discoverAppService.groups("CAR_FRIEND", 0, 10).getTotal());
         assertEquals(carFriend.getGroupId(),
                 discoverAppService.groups("CAR_FRIEND", 0, 10).getItems().get(0).getGroupId());
+    }
+
+    @Test
+    @DisplayName("AT-015：探索页 /feed 游标翻页不重复不跳条、hot 可翻完、非法游标报错")
+    void 探索页游标翻页() {
+        for (int index = 0; index < 25; index++) {
+            publish(post("u1", "游标帖子 " + index));
+        }
+        postAppService.create(post("u1", "待审核不入游标流"));
+
+        List<String> latestIds = new ArrayList<>();
+        String cursor = null;
+        int pages = 0;
+        boolean hasMore;
+        do {
+            CommCursorView<CommPostView> page = discoverAppService.feed("latest", cursor, 10);
+            assertTrue(page.getItems().size() <= 10);
+            page.getItems().forEach(item -> latestIds.add(item.getPostId()));
+            cursor = page.getNextCursor();
+            hasMore = page.isHasMore();
+            pages++;
+            if (hasMore) {
+                assertNotNull(cursor, "hasMore 为真时必须返回 nextCursor");
+            }
+        } while (hasMore && pages < 10);
+        assertEquals(25, latestIds.size(), "游标翻页不重复、不跳条");
+        assertEquals(25, new HashSet<>(latestIds).size(), "游标翻页无重复条目");
+        assertFalse(hasMore, "25 条 / 每批 10 应为 3 批后结束");
+        assertEquals(3, pages);
+
+        List<String> hotIds = new ArrayList<>();
+        String hotCursor = null;
+        int hotPages = 0;
+        boolean hotMore;
+        do {
+            CommCursorView<CommPostView> page = discoverAppService.feed("hot", hotCursor, 10);
+            page.getItems().forEach(item -> hotIds.add(item.getPostId()));
+            hotCursor = page.getNextCursor();
+            hotMore = page.isHasMore();
+            hotPages++;
+        } while (hotMore && hotPages < 10);
+        assertEquals(25, new HashSet<>(hotIds).size(), "hot 游标翻页可翻完且无重复");
+        assertFalse(hotMore);
+
+        assertInvalidCursor("not-a-cursor");
+        assertInvalidCursor("v1");
+        // 真实游标篡改后拒绝
+        String tampered = latestIds.isEmpty() ? "v1" : "x" + latestIds.get(0);
+        assertInvalidCursor(tampered);
+        // 游标与 type 不匹配同样拒绝
+        String latestCursor = discoverAppService.feed("latest", null, 10).getNextCursor();
+        if (latestCursor != null) {
+            CommException mismatch = assertThrows(CommException.class,
+                    () -> discoverAppService.feed("hot", latestCursor, 10));
+            assertEquals(CommErrorCode.COMM_INVALID_ARGUMENT.getCode(), mismatch.getErrorCode().getCode());
+        }
+    }
+
+    private void assertInvalidCursor(String cursor) {
+        CommException exception = assertThrows(CommException.class,
+                () -> discoverAppService.feed("latest", cursor, 10));
+        assertEquals(CommErrorCode.COMM_INVALID_ARGUMENT.getCode(), exception.getErrorCode().getCode());
     }
 
     private CommGroupView createGroup(String name, GroupType groupType, GroupJoinMode joinMode, int memberLimit) {

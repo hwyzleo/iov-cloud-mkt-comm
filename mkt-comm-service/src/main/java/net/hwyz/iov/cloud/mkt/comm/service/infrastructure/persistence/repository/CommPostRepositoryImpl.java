@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.PostStatus;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommFeedCursor;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPage;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPost;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPostQuery;
@@ -15,6 +16,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.infrastructure.persistence.po.CommPos
 import org.springframework.stereotype.Repository;
 import org.springframework.util.StringUtils;
 
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
@@ -29,6 +31,13 @@ import java.util.stream.Collectors;
 @Repository
 @RequiredArgsConstructor
 public class CommPostRepositoryImpl implements CommPostRepository {
+
+    /**
+     * 探索页热度分（浏览 + 点赞 + 评论 * 2），与探索页只读服务排序口径一致
+     */
+    private static final String HOT_SCORE_EXPR = "(SELECT IFNULL(s.like_count, 0)"
+            + " + IFNULL(s.comment_count, 0) * 2 + IFNULL(s.view_count, 0)"
+            + " FROM comm_post_stat s WHERE s.post_id = comm_post.post_id)";
 
     private final CommPostMapper postMapper;
 
@@ -173,9 +182,7 @@ public class CommPostRepositoryImpl implements CommPostRepository {
         }
         if (query.isHotFirst()) {
             // 探索页信息流：按浏览 + 点赞 + 评论的轻量综合热度排序（不引入推荐算法，US-034）
-            wrapper.last("ORDER BY (SELECT IFNULL(s.like_count, 0) + IFNULL(s.comment_count, 0) * 2"
-                    + " + IFNULL(s.view_count, 0) FROM comm_post_stat s WHERE s.post_id = comm_post.post_id)"
-                    + " DESC, create_time DESC, id DESC");
+            wrapper.last("ORDER BY " + HOT_SCORE_EXPR + " DESC, create_time DESC, id DESC");
         } else if (StringUtils.hasText(query.getGroupId())) {
             // 群内信息流：群内置顶优先，其余按发布时间倒序（US-032）
             wrapper.orderByDesc("group_pinned").orderByDesc("create_time").orderByDesc("id");
@@ -192,6 +199,31 @@ public class CommPostRepositoryImpl implements CommPostRepository {
                 .page(query.getPage())
                 .size(query.getSize())
                 .build();
+    }
+
+    @Override
+    public List<CommPost> searchKeyset(boolean hot, CommFeedCursor cursor, int limit) {
+        QueryWrapper<CommPostPo> wrapper = new QueryWrapper<>();
+        wrapper.eq("status", PostStatus.PUBLISHED.name());
+        if (cursor != null) {
+            // 时间参数用 Timestamp 绑定，避免 Instant 在 JDBC 侧类型协商差异
+            Timestamp anchor = Timestamp.from(cursor.getCreateTime());
+            if (hot) {
+                wrapper.apply("(" + HOT_SCORE_EXPR + " < {0} OR (" + HOT_SCORE_EXPR + " = {0}"
+                                + " AND (create_time < {1} OR (create_time = {1} AND id < {2}))))",
+                        cursor.getScore(), anchor, cursor.getId());
+            } else {
+                wrapper.apply("(create_time < {0} OR (create_time = {0} AND id < {1}))",
+                        anchor, cursor.getId());
+            }
+        }
+        if (hot) {
+            wrapper.last("ORDER BY " + HOT_SCORE_EXPR + " DESC, create_time DESC, id DESC");
+        } else {
+            wrapper.orderByDesc("create_time").orderByDesc("id");
+        }
+        Page<CommPostPo> result = postMapper.selectPage(new Page<>(1, limit, false), wrapper);
+        return result.getRecords().stream().map(CommConverter::toDomain).collect(Collectors.toList());
     }
 
     @Override

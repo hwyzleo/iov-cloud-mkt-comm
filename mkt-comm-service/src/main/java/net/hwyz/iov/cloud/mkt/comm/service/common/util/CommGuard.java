@@ -108,6 +108,23 @@ public final class CommGuard {
     }
 
     /**
+     * 校验并归一化游标分页的 limit（缺省取默认值，超出上限报错）
+     *
+     * @param limit       每批条数
+     * @param defaultSize 默认条数
+     * @param maxSize     最大条数
+     * @return 归一化后的条数
+     */
+    public static int requireLimit(Integer limit, int defaultSize, int maxSize) {
+        int normalized = limit == null ? defaultSize : limit;
+        if (normalized <= 0 || normalized > maxSize) {
+            throw new CommException(CommErrorCode.COMM_INVALID_ARGUMENT,
+                    "limit 必须在 1 到 " + maxSize + " 之间");
+        }
+        return normalized;
+    }
+
+    /**
      * 去重并校验非空集合
      *
      * @param values 集合

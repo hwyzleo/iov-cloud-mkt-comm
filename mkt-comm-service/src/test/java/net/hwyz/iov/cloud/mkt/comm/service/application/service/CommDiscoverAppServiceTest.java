@@ -1,15 +1,17 @@
 package net.hwyz.iov.cloud.mkt.comm.service.application.service;
 
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommCursorView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommGroupView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPageView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPostView;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommStatView;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.PostStatus;
 import net.hwyz.iov.cloud.mkt.comm.service.common.exception.CommErrorCode;
 import net.hwyz.iov.cloud.mkt.comm.service.common.exception.CommException;
-import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPage;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommFeedCursor;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPost;
-import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPostQuery;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommPostRepository;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommFeedCursorCodec;
 import net.hwyz.iov.cloud.mkt.comm.service.infrastructure.config.CommProperties;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -21,20 +23,25 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 
+import java.time.Instant;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 探索页只读应用服务单元测试（MKT-COMM-DSN-CR-002 US-034）。
+ * 探索页只读应用服务单元测试（MKT-COMM-DSN-CR-003：/feed 游标分页，/group 维持 offset）。
  *
  * @author hwyz_leo
  */
@@ -42,6 +49,8 @@ import static org.mockito.Mockito.when;
 @MockitoSettings(strictness = Strictness.LENIENT)
 @DisplayName("探索页只读服务")
 class CommDiscoverAppServiceTest {
+
+    private static final Instant BASE_TIME = Instant.parse("2026-12-07T10:00:00Z");
 
     @Mock
     private CommPostRepository postRepository;
@@ -52,50 +61,105 @@ class CommDiscoverAppServiceTest {
 
     private CommDiscoverAppService discoverAppService;
 
-    private CommProperties properties;
+    private final CommFeedCursorCodec codec = new CommFeedCursorCodec();
 
     @BeforeEach
     void setUp() {
-        properties = new CommProperties();
         discoverAppService = new CommDiscoverAppService(postRepository, postAppService,
-                groupAppService, properties);
-        when(postRepository.search(any())).thenReturn(CommPage.<CommPost>builder()
-                .items(List.of(CommPost.builder().postId("cp_1").status(PostStatus.PUBLISHED).build()))
-                .total(1).page(0).size(10).build());
-        when(postAppService.toViews(any(), isNull(), anyInt())).thenReturn(
-                List.of(CommPostView.builder().postId("cp_1").build()));
+                groupAppService, new CommProperties());
+        when(postRepository.searchKeyset(anyBoolean(), any(), anyInt())).thenReturn(List.of());
+        when(postAppService.toViews(anyList(), isNull(), anyInt())).thenAnswer(invocation -> {
+            List<CommPost> posts = invocation.getArgument(0);
+            return posts.stream().map(post -> CommPostView.builder()
+                    .postId(post.getPostId())
+                    .createdAt(post.getCreateTime())
+                    .stat(CommStatView.builder().viewCount(1).likeCount(2).commentCount(3).build())
+                    .build()).toList();
+        });
     }
 
     @Test
-    @DisplayName("信息流：缺省最新、仅已发布、物理分页")
-    void 最新信息流() {
-        CommPageView<CommPostView> page = discoverAppService.feed(null, 0, 10);
-        ArgumentCaptor<CommPostQuery> query = ArgumentCaptor.forClass(CommPostQuery.class);
-        verify(postRepository).search(query.capture());
-        assertEquals(PostStatus.PUBLISHED, query.getValue().getStatus());
-        assertFalse(query.getValue().isHotFirst());
-        assertEquals(1, page.getTotal());
+    @DisplayName("信息流：缺省 latest、首页无游标、多取一条探测 hasMore")
+    void 最新首页() {
+        when(postRepository.searchKeyset(false, null, 11)).thenReturn(List.of(post("cp_1", 1L)));
+        CommCursorView<CommPostView> page = discoverAppService.feed(null, null, null);
+        assertEquals(1, page.getItems().size());
+        assertFalse(page.isHasMore());
+        assertNull(page.getNextCursor());
+        verify(postRepository).searchKeyset(false, null, 11);
     }
 
     @Test
-    @DisplayName("信息流：hot 使用热度排序")
-    void 热门信息流() {
-        discoverAppService.feed("hot", 0, 10);
-        ArgumentCaptor<CommPostQuery> query = ArgumentCaptor.forClass(CommPostQuery.class);
-        verify(postRepository).search(query.capture());
-        assertTrue(query.getValue().isHotFirst());
+    @DisplayName("信息流：latest 有更多时按最后一条 (createTime,id) 编码 nextCursor")
+    void 最新翻页() {
+        when(postRepository.searchKeyset(false, null, 3)).thenReturn(List.of(
+                post("cp_1", 1L), post("cp_2", 2L), post("cp_3", 3L)));
+        CommCursorView<CommPostView> page = discoverAppService.feed("latest", null, 2);
+        assertTrue(page.isHasMore());
+        assertEquals(2, page.getItems().size());
+        CommFeedCursor cursor = codec.decode(page.getNextCursor());
+        assertEquals(CommFeedCursor.TYPE_LATEST, cursor.getType());
+        assertEquals(2L, cursor.getId());
+        assertEquals(BASE_TIME.plusSeconds(2), cursor.getCreateTime());
+    }
+
+    @Test
+    @DisplayName("信息流：hot 游标透传热度分并校验游标类型")
+    void 热门翻页() {
+        String cursor = codec.encodeHot(9L, BASE_TIME, 5L);
+        when(postRepository.searchKeyset(true, null, 3)).thenReturn(List.of(
+                post("cp_1", 1L), post("cp_2", 2L)));
+        discoverAppService.feed("hot", cursor, 2);
+        ArgumentCaptor<CommFeedCursor> anchor = ArgumentCaptor.forClass(CommFeedCursor.class);
+        verify(postRepository).searchKeyset(org.mockito.ArgumentMatchers.eq(true), anchor.capture(),
+                org.mockito.ArgumentMatchers.eq(3));
+        assertEquals(CommFeedCursor.TYPE_HOT, anchor.getValue().getType());
+        assertEquals(9L, anchor.getValue().getScore());
+        assertEquals(BASE_TIME, anchor.getValue().getCreateTime());
+        assertEquals(5L, anchor.getValue().getId());
+
+        when(postRepository.searchKeyset(true, null, 2)).thenReturn(List.of(
+                post("cp_1", 1L), post("cp_2", 2L)));
+        CommCursorView<CommPostView> page = discoverAppService.feed("hot", null, 1);
+        assertTrue(page.isHasMore());
+        CommFeedCursor next = codec.decode(page.getNextCursor());
+        assertEquals(CommFeedCursor.TYPE_HOT, next.getType());
+        assertEquals(1L, next.getId());
+        // 热度分 = 浏览 1 + 点赞 2 + 评论 3 * 2
+        assertEquals(9L, next.getScore());
+    }
+
+    @Test
+    @DisplayName("信息流：游标与 type 不匹配拒绝")
+    void 游标类型不匹配() {
+        String latestCursor = codec.encodeLatest(BASE_TIME, 5L);
+        assertInvalidArgument(() -> discoverAppService.feed("hot", latestCursor, 10));
+    }
+
+    @Test
+    @DisplayName("信息流：非法游标拒绝且不查库")
+    void 非法游标() {
+        assertInvalidArgument(() -> discoverAppService.feed("latest", "not-a-cursor", 10));
     }
 
     @Test
     @DisplayName("信息流：非法 type 拒绝")
     void 非法类型() {
-        CommException exception = assertThrows(CommException.class,
-                () -> discoverAppService.feed("recommend", 0, 10));
-        assertEquals(CommErrorCode.COMM_INVALID_ARGUMENT.getCode(), exception.getErrorCode().getCode());
+        assertInvalidArgument(() -> discoverAppService.feed("recommend", null, 10));
     }
 
     @Test
-    @DisplayName("群组：复用用户端列表（正常且非私密）")
+    @DisplayName("信息流：limit 缺省 10、上限 50，越界拒绝")
+    void 分页参数() {
+        discoverAppService.feed(null, null, null);
+        verify(postRepository).searchKeyset(false, null, 11);
+        assertInvalidArgument(() -> discoverAppService.feed(null, null, 51));
+        assertInvalidArgument(() -> discoverAppService.feed(null, null, 0));
+        assertInvalidArgument(() -> discoverAppService.feed(null, null, -1));
+    }
+
+    @Test
+    @DisplayName("群组：维持 offset 分页（正常且非私密）")
     void 群组() {
         when(groupAppService.list(null, "CAR_FRIEND", null, 0, 10)).thenReturn(
                 CommPageView.<CommGroupView>builder()
@@ -103,6 +167,17 @@ class CommDiscoverAppServiceTest {
                         .total(1).page(0).size(10).build());
         CommPageView<CommGroupView> page = discoverAppService.groups("CAR_FRIEND", 0, 10);
         assertEquals(1, page.getTotal());
+        assertNotNull(page.getItems());
         verify(groupAppService).list(null, "CAR_FRIEND", null, 0, 10);
+    }
+
+    private CommPost post(String postId, long id) {
+        return CommPost.builder().postId(postId).id(id).status(PostStatus.PUBLISHED)
+                .createTime(BASE_TIME.plusSeconds(id)).build();
+    }
+
+    private void assertInvalidArgument(Runnable action) {
+        CommException exception = assertThrows(CommException.class, action::run);
+        assertEquals(CommErrorCode.COMM_INVALID_ARGUMENT.getCode(), exception.getErrorCode().getCode());
     }
 }

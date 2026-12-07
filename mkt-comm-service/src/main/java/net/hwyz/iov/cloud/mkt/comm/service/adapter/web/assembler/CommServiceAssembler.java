@@ -1,9 +1,10 @@
 package net.hwyz.iov.cloud.mkt.comm.service.adapter.web.assembler;
 
+import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunityFeedCursorResponse;
 import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunityFeedItemResponse;
-import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunityFeedPageResponse;
 import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunityGroupItemResponse;
 import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunityGroupPageResponse;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommCursorView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommGroupView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPageView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPostView;
@@ -23,19 +24,18 @@ public final class CommServiceAssembler {
     }
 
     /**
-     * 信息流分页出参
+     * 信息流游标分页出参（MKT-COMM-DSN-CR-003 §4.1）
      *
-     * @param page 应用分页视图
-     * @return API 分页出参
+     * @param page 应用游标视图
+     * @return API 游标分页出参
      */
-    public static CommunityFeedPageResponse toFeedPage(CommPageView<CommPostView> page) {
+    public static CommunityFeedCursorResponse toFeedCursor(CommCursorView<CommPostView> page) {
         List<CommunityFeedItemResponse> items = page.getItems() == null ? List.of()
                 : page.getItems().stream().map(CommServiceAssembler::toFeedItem).collect(Collectors.toList());
-        return CommunityFeedPageResponse.builder()
-                .total(page.getTotal())
-                .page(page.getPage())
-                .size(page.getSize())
+        return CommunityFeedCursorResponse.builder()
                 .items(items)
+                .nextCursor(page.getNextCursor())
+                .hasMore(page.isHasMore())
                 .build();
     }
 

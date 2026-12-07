@@ -1,6 +1,7 @@
 package net.hwyz.iov.cloud.mkt.comm.service.domain.repository;
 
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.PostStatus;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommFeedCursor;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPage;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPost;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPostQuery;
@@ -117,6 +118,21 @@ public interface CommPostRepository {
      * @return 分页结果
      */
     CommPage<CommPost> search(CommPostQuery query);
+
+    /**
+     * 探索页信息流 keyset 查询（MKT-COMM-DSN-CR-003）
+     * <p>
+     * 仅返回已发布帖子；游标为空表示首页。latest 排序键 {@code (create_time, id)} 倒序，
+     * 走 {@code idx_post_status_time(status, create_time)}（InnoDB 二级索引隐式含主键，等效覆盖 id）；
+     * hot 排序键 {@code (热度分, create_time, id)} 倒序，热度分按浏览 + 点赞 + 评论实时计算，
+     * 允许轻微漂移（方案 B，榜单快照留待后续 CR）。
+     *
+     * @param hot    是否热度排序
+     * @param cursor 游标（null 表示首页）
+     * @param limit  条数（调用方传 limit + 1 探测 hasMore）
+     * @return 帖子列表（按排序键倒序）
+     */
+    List<CommPost> searchKeyset(boolean hot, CommFeedCursor cursor, int limit);
 
     /**
      * 统计用户帖子数

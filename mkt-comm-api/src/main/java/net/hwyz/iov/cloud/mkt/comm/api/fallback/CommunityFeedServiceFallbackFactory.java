@@ -2,7 +2,7 @@ package net.hwyz.iov.cloud.mkt.comm.api.fallback;
 
 import lombok.extern.slf4j.Slf4j;
 import net.hwyz.iov.cloud.mkt.comm.api.service.CommunityFeedService;
-import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunityFeedPageResponse;
+import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunityFeedCursorResponse;
 import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunityGroupPageResponse;
 import org.springframework.cloud.openfeign.FallbackFactory;
 import org.springframework.stereotype.Component;
@@ -24,9 +24,9 @@ public class CommunityFeedServiceFallbackFactory implements FallbackFactory<Comm
         return new CommunityFeedService() {
 
             @Override
-            public CommunityFeedPageResponse listFeed(String type, Integer page, Integer size) {
-                log.error("读取社区信息流失败: type={}, page={}, size={}, cause={}",
-                        type, page, size, throwable.getMessage());
+            public CommunityFeedCursorResponse listFeed(String type, String cursor, Integer limit) {
+                log.error("读取社区信息流失败: type={}, hasCursor={}, limit={}, cause={}",
+                        type, cursor != null, limit, throwable.getMessage());
                 throw new IllegalStateException("读取社区信息流失败，mkt-comm 未返回可用数据", throwable);
             }
 
