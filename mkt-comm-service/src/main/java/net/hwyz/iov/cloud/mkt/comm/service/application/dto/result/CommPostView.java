@@ -23,6 +23,16 @@ public class CommPostView {
 
     private String userId;
 
+    /**
+     * 作者昵称（CIAM 来源；缺失/降级为 {@code null}，不用 userId 冒充）
+     */
+    private String authorName;
+
+    /**
+     * 作者头像地址（CIAM 来源；缺失/降级为 {@code null}）
+     */
+    private String authorAvatarUrl;
+
     private String content;
 
     /**

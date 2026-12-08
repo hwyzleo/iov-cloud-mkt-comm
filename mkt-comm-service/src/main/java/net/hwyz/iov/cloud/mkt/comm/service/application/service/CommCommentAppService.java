@@ -19,6 +19,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommComment;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommCommentQuery;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPage;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPost;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommUserRef;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommBlockRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommCommentRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommLikeRepository;
@@ -37,6 +38,7 @@ import org.springframework.util.StringUtils;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -62,6 +64,7 @@ public class CommCommentAppService {
     private final CommBanPolicy banPolicy;
     private final CommGroupPolicy groupPolicy;
     private final CommNotificationDispatcher notificationDispatcher;
+    private final CommAuthorResolver authorResolver;
     private final CommProperties properties;
     private final Clock commClock;
 
@@ -146,7 +149,7 @@ public class CommCommentAppService {
         }
         log.info("社区评论创建: commentId={}, postId={}, userId={}, status={}",
                 comment.getCommentId(), postId, userId, comment.getStatus());
-        return CommViewAssembler.toCommentView(comment, false, 0L);
+        return CommViewAssembler.toCommentView(comment, false, 0L, resolveAuthor(userId));
     }
 
     /**
@@ -250,7 +253,8 @@ public class CommCommentAppService {
         }
         log.info("社区评论审核完成: commentId={}, approved={}, operator={}", commentId, approved, operator);
         return CommViewAssembler.toCommentView(comment.toBuilder()
-                .status(target).modifyBy(operator).modifyTime(now).build(), false, 0L);
+                .status(target).modifyBy(operator).modifyTime(now).build(), false, 0L,
+                resolveAuthor(comment.getUserId()));
     }
 
     /**
@@ -353,10 +357,21 @@ public class CommCommentAppService {
                 .map(CommComment::getCommentId).collect(Collectors.toList());
         Set<String> liked = StringUtils.hasText(viewer)
                 ? likeRepository.findLikedTargetIds(viewer, TargetType.COMMENT, commentIds) : Set.of();
+        // MKT-COMM-DSN-CR-005 §17.2：本页评论作者去重后一次批量解析
+        Map<String, CommUserRef> authors = authorResolver.resolve(page.getItems().stream()
+                .map(CommComment::getUserId).collect(Collectors.toList()));
         return CommPageView.of(page.getItems().stream()
                         .map(comment -> CommViewAssembler.toCommentView(comment,
-                                liked.contains(comment.getCommentId()), 0L))
+                                liked.contains(comment.getCommentId()), 0L,
+                                authors.get(comment.getUserId())))
                         .collect(Collectors.toList()),
                 page.getTotal(), page.getPage(), page.getSize(), view -> view);
+    }
+
+    /**
+     * 单条评论作者解析（写操作返回体，单次调用）
+     */
+    private CommUserRef resolveAuthor(String userId) {
+        return authorResolver.resolve(List.of(userId)).get(userId);
     }
 }

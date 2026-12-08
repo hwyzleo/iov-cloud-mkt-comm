@@ -2,6 +2,7 @@ package net.hwyz.iov.cloud.mkt.comm.service.application.service;
 
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommCommentCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommCommentView;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPageView;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.CommentStatus;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.NotificationType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.PostStatus;
@@ -9,6 +10,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.common.enums.SensitiveLevel;
 import net.hwyz.iov.cloud.mkt.comm.service.common.exception.CommErrorCode;
 import net.hwyz.iov.cloud.mkt.comm.service.common.exception.CommException;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommComment;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPage;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPost;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommBlockRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommCommentRepository;
@@ -33,6 +35,8 @@ import org.mockito.quality.Strictness;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -74,6 +78,8 @@ class CommCommentAppServiceTest {
     private CommGroupPolicy groupPolicy;
     @Mock
     private CommNotificationDispatcher notificationDispatcher;
+    @Mock
+    private CommAuthorResolver authorResolver;
 
     private CommCommentAppService commentAppService;
 
@@ -81,7 +87,8 @@ class CommCommentAppServiceTest {
     void setUp() {
         commentAppService = new CommCommentAppService(commentRepository, postRepository, postStatRepository,
                 likeRepository, blockRepository, sensitiveWordFilter, banPolicy, groupPolicy,
-                notificationDispatcher, new CommProperties(), Clock.fixed(NOW, ZoneOffset.UTC));
+                notificationDispatcher, authorResolver, new CommProperties(), Clock.fixed(NOW, ZoneOffset.UTC));
+        when(authorResolver.resolve(any())).thenReturn(Map.of());
         when(postRepository.findByPostId("cp_1")).thenReturn(Optional.of(CommPost.builder()
                 .postId("cp_1").userId("u1").status(PostStatus.PUBLISHED).build()));
     }
@@ -151,6 +158,56 @@ class CommCommentAppServiceTest {
         verify(postStatRepository, never()).increaseComment(anyString(), org.mockito.ArgumentMatchers.anyInt(),
                 anyString(), any());
         verify(notificationDispatcher, never()).notify(anyString(), anyString(), any(), anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("评论返回体：单条作者解析一次并装配昵称/头像（MKT-COMM-DSN-CR-005）")
+    void 评论创建装配作者() {
+        when(sensitiveWordFilter.match(anyString())).thenReturn(null);
+        when(authorResolver.resolve(any())).thenReturn(Map.of(
+                "u2", net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommUserRef.builder()
+                        .userId("u2").nickname("小星").avatarUrl("https://oss/u2.png").build()));
+
+        CommCommentView view = commentAppService.create(CommCommentCmd.builder()
+                .postId("cp_1").content("说得好").operator("u2").build());
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<java.util.Collection<String>> captor =
+                ArgumentCaptor.forClass(java.util.Collection.class);
+        verify(authorResolver, org.mockito.Mockito.times(1)).resolve(captor.capture());
+        assertEquals(List.of("u2"), new java.util.ArrayList<>(captor.getValue()));
+        assertEquals("小星", view.getAuthorName());
+        assertEquals("https://oss/u2.png", view.getAuthorAvatarUrl());
+    }
+
+    @Test
+    @DisplayName("楼中楼列表：本页评论作者仅一次批量解析")
+    void 回复列表作者批量一次() {
+        when(commentRepository.findByCommentId("cc_root")).thenReturn(Optional.of(CommComment.builder()
+                .commentId("cc_root").postId("cp_1").userId("u1")
+                .rootId("0").parentId("0").status(CommentStatus.VISIBLE).build()));
+        when(commentRepository.search(any())).thenReturn(new CommPage<>(List.of(
+                CommComment.builder().commentId("cc_1").postId("cp_1").userId("u2")
+                        .rootId("cc_root").parentId("cc_root").content("a")
+                        .status(CommentStatus.VISIBLE).createTime(NOW).build(),
+                CommComment.builder().commentId("cc_2").postId("cp_1").userId("u2")
+                        .rootId("cc_root").parentId("cc_root").content("b")
+                        .status(CommentStatus.VISIBLE).createTime(NOW).build()),
+                2, 0, 10));
+        when(authorResolver.resolve(any())).thenReturn(Map.of(
+                "u2", net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommUserRef.builder()
+                        .userId("u2").nickname("小星").build()));
+
+        CommPageView<CommCommentView> page = commentAppService.replies("u1", "cc_root", 0, 10);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<java.util.Collection<String>> captor =
+                ArgumentCaptor.forClass(java.util.Collection.class);
+        verify(authorResolver, org.mockito.Mockito.times(1)).resolve(captor.capture());
+        assertEquals(2, captor.getValue().size(), "重复作者去重后仅一个 userId");
+        assertEquals("小星", page.getItems().get(0).getAuthorName());
+        assertEquals("小星", page.getItems().get(1).getAuthorName());
+        assertEquals(null, page.getItems().get(0).getAuthorAvatarUrl());
     }
 
     @Test

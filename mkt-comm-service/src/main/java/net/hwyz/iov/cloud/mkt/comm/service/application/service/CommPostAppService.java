@@ -28,6 +28,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPostImage;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPostQuery;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPostStat;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommTopic;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommUserRef;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommBlockRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommCommentRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommFavoriteRepository;
@@ -87,6 +88,7 @@ public class CommPostAppService {
     private final CommBanPolicy banPolicy;
     private final CommGroupPolicy groupPolicy;
     private final CommNotificationDispatcher notificationDispatcher;
+    private final CommAuthorResolver authorResolver;
     private final CommProperties properties;
     private final Clock commClock;
 
@@ -442,6 +444,27 @@ public class CommPostAppService {
         if (posts == null || posts.isEmpty()) {
             return List.of();
         }
+        // MKT-COMM-DSN-CR-005 §17.2：本批作者去重后一次批量解析（禁止 N+1）
+        Map<String, CommUserRef> authors = authorResolver.resolve(
+                posts.stream().map(CommPost::getUserId).collect(Collectors.toList()));
+        return toViews(posts, viewer, imageLimit, authors);
+    }
+
+    /**
+     * 帖子视图（作者信息由调用方预先批量解析，供详情请求合并「帖子作者 ∪ 评论作者」后复用）
+     *
+     * @param posts      帖子列表
+     * @param viewer     当前用户（可为空）
+     * @param imageLimit 图片展示上限
+     * @param authorInfo 已解析的作者信息（可为空，缺失则不填作者字段）
+     * @return 帖子视图列表
+     */
+    public List<CommPostView> toViews(List<CommPost> posts, String viewer, int imageLimit,
+                                      Map<String, CommUserRef> authorInfo) {
+        if (posts == null || posts.isEmpty()) {
+            return List.of();
+        }
+        Map<String, CommUserRef> authorMap = authorInfo == null ? Map.of() : authorInfo;
         List<String> postIds = posts.stream().map(CommPost::getPostId).distinct().collect(Collectors.toList());
         Map<String, List<CommPostImage>> images = postImageRepository.findByPostIds(postIds);
         Map<String, List<String>> topicIds = postTopicRepository.findTopicIdsByPostIds(postIds);
@@ -473,7 +496,8 @@ public class CommPostAppService {
                     liked.contains(post.getPostId()),
                     favorited.contains(post.getPostId()),
                     followed.contains(post.getUserId()),
-                    originalDeleted));
+                    originalDeleted,
+                    authorMap.get(post.getUserId())));
         }
         return views;
     }
@@ -490,9 +514,8 @@ public class CommPostAppService {
                 throw new CommException(CommErrorCode.COMM_POST_NOT_FOUND, "帖子不存在或不可见: " + postId);
             }
             if (post.inGroup() && !self) {
-                // 群内帖子仅成员可见（MKT-COMM-DSN-CR-002 US-031）
-                String groupViewer = CommGuard.requireUserId(viewer);
-                groupPolicy.requireMember(post.getGroupId(), groupViewer);
+                // 群帖详情公开只读：仅要求群存在且未解散，允许匿名/非成员（MKT-COMM-DSN-CR-005 §17.4）
+                groupPolicy.requireViewable(post.getGroupId());
             }
             if (!self && StringUtils.hasText(viewer)
                     && blockRepository.existsEither(viewer, post.getUserId())) {
@@ -502,34 +525,42 @@ public class CommPostAppService {
                 postStatRepository.increaseView(postId, "system", Instant.now(commClock));
             }
         }
-        CommPostView view = toViews(List.of(post), viewer, imageLimit).get(0);
-        CommPageView<CommCommentView> comments = loadComments(viewer, postId, mpt);
+        CommPage<CommComment> commentPage = rootCommentPage(post, mpt);
+        Set<String> authorIds = new LinkedHashSet<>();
+        authorIds.add(post.getUserId());
+        commentPage.getItems().forEach(comment -> authorIds.add(comment.getUserId()));
+        // 详情请求：帖子作者 ∪ 本页评论作者合并后只调用一次（MKT-COMM-DSN-CR-005 §17.2）
+        Map<String, CommUserRef> authors = authorResolver.resolve(authorIds);
+        CommPostView view = toViews(List.of(post), viewer, imageLimit, authors).get(0);
+        CommPageView<CommCommentView> comments = toCommentViews(commentPage, viewer, authors);
         return CommPostDetailView.builder().post(view).comments(comments).build();
     }
 
-    private CommPageView<CommCommentView> loadComments(String viewer, String postId, boolean mpt) {
-        if (!mpt) {
-            CommPost post = requirePost(postId);
-            if (!post.getStatus().visible()) {
-                return CommPageView.<CommCommentView>builder()
-                        .items(List.of()).total(0).page(0).size(properties.getPageSizeDefault()).build();
-            }
+    private CommPage<CommComment> rootCommentPage(CommPost post, boolean mpt) {
+        if (!mpt && !post.getStatus().visible()) {
+            return CommPage.empty(0, properties.getPageSizeDefault());
         }
-        CommPage<CommComment> page = commentRepository.search(CommCommentQuery.builder()
-                .postId(postId)
+        return commentRepository.search(CommCommentQuery.builder()
+                .postId(post.getPostId())
                 .rootId("0")
                 .status(CommentStatus.VISIBLE)
                 .page(0)
                 .size(properties.getPageSizeDefault())
                 .build());
+    }
+
+    private CommPageView<CommCommentView> toCommentViews(CommPage<CommComment> page, String viewer,
+                                                         Map<String, CommUserRef> authors) {
         List<String> rootIds = page.getItems().stream().map(CommComment::getCommentId).collect(Collectors.toList());
         Map<String, Long> replyCounts = commentRepository.countRepliesByRootIds(rootIds);
         Set<String> liked = StringUtils.hasText(viewer)
                 ? likeRepository.findLikedTargetIds(viewer, TargetType.COMMENT, rootIds) : Set.of();
+        Map<String, CommUserRef> authorMap = authors == null ? Map.of() : authors;
         List<CommCommentView> views = page.getItems().stream()
                 .map(comment -> CommViewAssembler.toCommentView(comment,
                         liked.contains(comment.getCommentId()),
-                        replyCounts.getOrDefault(comment.getCommentId(), 0L)))
+                        replyCounts.getOrDefault(comment.getCommentId(), 0L),
+                        authorMap.get(comment.getUserId())))
                 .collect(Collectors.toList());
         return CommPageView.of(views, page.getTotal(), page.getPage(), page.getSize(), item -> item);
     }

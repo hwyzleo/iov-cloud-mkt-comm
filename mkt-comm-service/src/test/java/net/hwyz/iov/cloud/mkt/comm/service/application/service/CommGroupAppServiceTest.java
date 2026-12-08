@@ -49,8 +49,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -192,14 +195,32 @@ class CommGroupAppServiceTest {
     }
 
     @Test
-    @DisplayName("群内信息流：非群成员拒绝")
-    void 非成员不可看群内信息流() {
+    @DisplayName("群内信息流：匿名/非成员可读（MKT-COMM-DSN-CR-005 只读放开）")
+    void 非成员可读群内信息流() {
         when(groupRepository.findByGroupId("g1")).thenReturn(Optional.of(
                 group("g1", "群", GroupType.INTEREST, GroupJoinMode.FREE)));
         when(memberRepository.findByGroupAndUser("g1", "u2")).thenReturn(Optional.empty());
+        when(postRepository.search(any())).thenReturn(CommPage.<CommPost>builder()
+                .items(List.of(CommPost.builder().postId("cp_1").groupId("g1")
+                        .status(PostStatus.PUBLISHED).build()))
+                .total(1).page(0).size(10).build());
+        when(postAppService.toViews(anyList(), isNull(), anyInt())).thenReturn(List.of());
+
+        CommPageView<?> page = groupAppService.posts("", "g1", 0, 10);
+
+        assertEquals(1, page.getTotal());
+        verify(memberRepository, never()).findByGroupAndUser(anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("群内信息流：群不存在或已解散返回 104019，不查帖子")
+    void 不可见群组不可读信息流() {
+        when(groupRepository.findByGroupId("g1")).thenReturn(Optional.of(
+                group("g1", "群", GroupType.INTEREST, GroupJoinMode.FREE)
+                        .toBuilder().status(GroupStatus.DISBANDED).build()));
         CommException exception = assertThrows(CommException.class,
-                () -> groupAppService.posts("u2", "g1", 0, 10));
-        assertEquals(CommErrorCode.COMM_GROUP_NOT_MEMBER.getCode(), exception.getErrorCode().getCode());
+                () -> groupAppService.posts("", "g1", 0, 10));
+        assertEquals(CommErrorCode.COMM_GROUP_NOT_FOUND.getCode(), exception.getErrorCode().getCode());
         verify(postRepository, never()).search(any());
     }
 

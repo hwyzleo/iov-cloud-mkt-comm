@@ -2,13 +2,16 @@ package net.hwyz.iov.cloud.mkt.comm.service.application.service;
 
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommPostCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommReviewCmd;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPostDetailView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPostView;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.PostStatus;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.SensitiveLevel;
 import net.hwyz.iov.cloud.mkt.comm.service.common.exception.CommErrorCode;
 import net.hwyz.iov.cloud.mkt.comm.service.common.exception.CommException;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPage;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommComment;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPost;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommUserRef;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommBlockRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommCommentRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommFavoriteRepository;
@@ -96,6 +99,8 @@ class CommPostAppServiceTest {
     private CommGroupPolicy groupPolicy;
     @Mock
     private CommNotificationDispatcher notificationDispatcher;
+    @Mock
+    private CommAuthorResolver authorResolver;
 
     private CommPostAppService postAppService;
 
@@ -107,7 +112,8 @@ class CommPostAppServiceTest {
         postAppService = new CommPostAppService(postRepository, postImageRepository, postTopicRepository,
                 topicRepository, postStatRepository, commentRepository, likeRepository, favoriteRepository,
                 followRepository, blockRepository, sensitiveWordFilter, banPolicy, groupPolicy,
-                notificationDispatcher, properties, Clock.fixed(NOW, ZoneOffset.UTC));
+                notificationDispatcher, authorResolver, properties, Clock.fixed(NOW, ZoneOffset.UTC));
+        when(authorResolver.resolve(any())).thenReturn(Map.of());
     }
 
     @Test
@@ -182,15 +188,65 @@ class CommPostAppServiceTest {
     }
 
     @Test
-    @DisplayName("群内帖子详情：非群成员拒绝访问")
-    void 非成员不可查看群帖详情() {
-        when(postRepository.findByPostId("cp_1")).thenReturn(Optional.of(
+    @DisplayName("群内帖子详情：非成员/匿名可读（MKT-COMM-DSN-CR-005）")
+    void 非成员可读群帖详情() {
+        stubDetailLookup(() -> Optional.of(
                 post("cp_1", "u1", PostStatus.PUBLISHED).toBuilder().groupId("g1").build()));
-        doThrow(new CommException(CommErrorCode.COMM_GROUP_NOT_MEMBER, "非群成员"))
-                .when(groupPolicy).requireMember("g1", "u2");
-        CommException exception = assertThrows(CommException.class,
-                () -> postAppService.detail("u2", "cp_1"));
-        assertEquals(CommErrorCode.COMM_GROUP_NOT_MEMBER.getCode(), exception.getErrorCode().getCode());
+        CommPostDetailView detail = postAppService.detail(null, "cp_1");
+        assertEquals("cp_1", detail.getPost().getPostId());
+        verify(groupPolicy).requireViewable("g1");
+        verify(groupPolicy, never()).requireMember(any(), any());
+    }
+
+    @Test
+    @DisplayName("帖子列表：本批作者去重后仅一次批量解析并装配昵称/头像")
+    void 列表作者批量一次() {
+        when(authorResolver.resolve(any())).thenReturn(Map.of(
+                "u1", CommUserRef.builder().userId("u1").nickname("阿耀")
+                        .avatarUrl("https://oss/u1.png").build()));
+        when(postImageRepository.findByPostIds(any())).thenReturn(Map.of());
+        when(postTopicRepository.findTopicIdsByPostIds(any())).thenReturn(Map.of());
+        when(topicRepository.findByTopicIds(any())).thenReturn(List.of());
+        when(postStatRepository.findByPostIds(any())).thenReturn(Map.of());
+        List<CommPostView> views = postAppService.toViews(List.of(
+                post("cp_1", "u1", PostStatus.PUBLISHED),
+                post("cp_2", "u1", PostStatus.PUBLISHED),
+                post("cp_3", "u2", PostStatus.PUBLISHED)), null, 9);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<java.util.Collection<String>> captor =
+                ArgumentCaptor.forClass(java.util.Collection.class);
+        verify(authorResolver, org.mockito.Mockito.times(1)).resolve(captor.capture());
+        assertEquals(List.of("u1", "u1", "u2"), new java.util.ArrayList<>(captor.getValue()));
+        assertEquals("阿耀", views.get(0).getAuthorName());
+        assertEquals("https://oss/u1.png", views.get(0).getAuthorAvatarUrl());
+        assertEquals("阿耀", views.get(1).getAuthorName());
+        assertEquals(null, views.get(2).getAuthorName(), "未命中作者静默 null");
+    }
+
+    @Test
+    @DisplayName("帖子详情：帖子作者与评论作者合并后仅一次批量解析")
+    void 详情作者合并一次() {
+        stubDetailLookup(() -> Optional.of(post("cp_1", "u1", PostStatus.PUBLISHED)));
+        when(commentRepository.search(any())).thenReturn(new CommPage<>(List.of(
+                CommComment.builder().commentId("cc_1").postId("cp_1").userId("u2")
+                        .content("评论").rootId("0").parentId("0").replyToUserId("")
+                        .likeCount(0L).status(net.hwyz.iov.cloud.mkt.comm.service.common.enums.CommentStatus.VISIBLE)
+                        .createTime(NOW).build()),
+                1, 0, properties.getPageSizeDefault()));
+        when(authorResolver.resolve(any())).thenReturn(Map.of(
+                "u1", CommUserRef.builder().userId("u1").nickname("阿耀").build(),
+                "u2", CommUserRef.builder().userId("u2").nickname("小星").build()));
+
+        CommPostDetailView detail = postAppService.detail(null, "cp_1");
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<java.util.Collection<String>> captor =
+                ArgumentCaptor.forClass(java.util.Collection.class);
+        verify(authorResolver, org.mockito.Mockito.times(1)).resolve(captor.capture());
+        assertEquals(Set.of("u1", "u2"), new java.util.LinkedHashSet<>(captor.getValue()));
+        assertEquals("阿耀", detail.getPost().getAuthorName());
+        assertEquals("小星", detail.getComments().getItems().get(0).getAuthorName());
     }
 
     @Test

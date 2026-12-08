@@ -29,6 +29,8 @@ import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommSensitiveWord;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommTopic;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommUserBan;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommUserPrivacy;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommUserRef;
+import org.springframework.util.StringUtils;
 
 import java.util.List;
 import java.util.stream.Collectors;
@@ -53,10 +55,12 @@ public final class CommViewAssembler {
      * @param favorited      当前用户是否已收藏
      * @param followed       当前用户是否已关注作者
      * @param originalDeleted 转发原帖是否已删除
+     * @param author          作者展示信息（可为 {@code null}：缺失/降级不伪造）
      * @return 帖子视图
      */
     public static CommPostView toPostView(CommPost post, int imageLimit, boolean liked,
-                                          boolean favorited, boolean followed, boolean originalDeleted) {
+                                          boolean favorited, boolean followed, boolean originalDeleted,
+                                          CommUserRef author) {
         List<String> images = post.getImages() == null ? List.of()
                 : post.getImages().stream().map(CommPostImage::getUrl).collect(Collectors.toList());
         if (imageLimit > 0 && images.size() > imageLimit) {
@@ -66,6 +70,8 @@ public final class CommViewAssembler {
         return CommPostView.builder()
                 .postId(post.getPostId())
                 .userId(post.getUserId())
+                .authorName(author == null ? null : displayText(author.getNickname()))
+                .authorAvatarUrl(author == null ? null : displayText(author.getAvatarUrl()))
                 .content(post.getContent())
                 .images(images)
                 .topics(post.getTopicNames() == null ? List.of() : post.getTopicNames())
@@ -85,6 +91,13 @@ public final class CommViewAssembler {
                 .build();
     }
 
+    /**
+     * 展示文本归一：空白一律为 {@code null}（MKT-COMM-DSN-CR-005 §17.1：不回退 userId、不返回空串）
+     */
+    private static String displayText(String value) {
+        return StringUtils.hasText(value) ? value.trim() : null;
+    }
+
     public static CommStatView toStatView(CommPostStat stat) {
         return CommStatView.builder()
                 .viewCount(stat.getViewCount() == null ? 0 : stat.getViewCount())
@@ -95,11 +108,14 @@ public final class CommViewAssembler {
                 .build();
     }
 
-    public static CommCommentView toCommentView(CommComment comment, boolean liked, long replyCount) {
+    public static CommCommentView toCommentView(CommComment comment, boolean liked, long replyCount,
+                                                CommUserRef author) {
         return CommCommentView.builder()
                 .commentId(comment.getCommentId())
                 .postId(comment.getPostId())
                 .userId(comment.getUserId())
+                .authorName(author == null ? null : displayText(author.getNickname()))
+                .authorAvatarUrl(author == null ? null : displayText(author.getAvatarUrl()))
                 .content(comment.getContent())
                 .rootId(comment.getRootId())
                 .parentId(comment.getParentId())

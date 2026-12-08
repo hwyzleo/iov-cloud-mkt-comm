@@ -1,7 +1,6 @@
 package net.hwyz.iov.cloud.mkt.comm.service.application.service;
 
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommCursorView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommDiscoverFeedItemView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommGroupView;
@@ -11,10 +10,8 @@ import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommStatView;
 import net.hwyz.iov.cloud.mkt.comm.service.common.exception.CommErrorCode;
 import net.hwyz.iov.cloud.mkt.comm.service.common.exception.CommException;
 import net.hwyz.iov.cloud.mkt.comm.service.common.util.CommGuard;
-import net.hwyz.iov.cloud.mkt.comm.service.domain.gateway.CommUserGateway;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommFeedCursor;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPost;
-import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommUserRef;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommPostRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommFeedCursorCodec;
 import net.hwyz.iov.cloud.mkt.comm.service.infrastructure.config.CommProperties;
@@ -22,7 +19,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.util.List;
-import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
@@ -33,18 +29,18 @@ import java.util.stream.Collectors;
  * 只读、无副作用、不在内存分页，不返回当前用户个性化状态。
  * MKT-COMM-DSN-CR-004 §5：信息流单页对去重后的作者 {@code userId} <b>一次</b>批量查 CIAM，
  * 作者信息任何失败（降级/超时/异常/未命中）只把作者字段置 {@code null}，不改变分页结果。
+ * MKT-COMM-DSN-CR-005 §17.3：作者批量解析已下沉到 {@link CommPostAppService#toViews} 唯一漏斗，
+ * 本服务直接复用 {@link CommPostView} 上的作者字段，不再重复调用 CIAM（单页仍为 1 次）。
  *
  * @author hwyz_leo
  */
-@Slf4j
-@Service
 @RequiredArgsConstructor
+@Service
 public class CommDiscoverAppService {
 
     private final CommPostRepository postRepository;
     private final CommPostAppService postAppService;
     private final CommGroupAppService groupAppService;
-    private final CommUserGateway userGateway;
     private final CommProperties properties;
 
     private final CommFeedCursorCodec cursorCodec = new CommFeedCursorCodec();
@@ -72,7 +68,7 @@ public class CommDiscoverAppService {
         boolean hasMore = rows.size() > size;
         List<CommPost> pageRows = hasMore ? rows.subList(0, size) : rows;
         List<CommPostView> views = postAppService.toViews(pageRows, null, properties.getFeedImageLimit());
-        List<CommDiscoverFeedItemView> items = assembleItems(views, loadAuthors(pageRows));
+        List<CommDiscoverFeedItemView> items = assembleItems(views);
         return CommCursorView.<CommDiscoverFeedItemView>builder()
                 .items(items)
                 .nextCursor(hasMore ? nextCursor(hot, pageRows, items) : null)
@@ -103,56 +99,17 @@ public class CommDiscoverAppService {
     }
 
     /**
-     * 批量装载本批作者信息（MKT-COMM-DSN-CR-004 §5）
-     * <p>
-     * 本批 {@code userId} 去重后<b>一次</b>批量调用（禁止 N+1）；空页不发起远程调用。
-     * 网关异常/空结果/降级统一降级为空 {@code Map} 并打 WARN（含批次大小），不向上抛。
+     * 组装信息流条目：帖子摘要 + 作者昵称/头像（作者字段由 {@link CommPostAppService#toViews} 统一解析，
+     * 未命中或降级时已为 {@code null}）
      */
-    private Map<String, CommUserRef> loadAuthors(List<CommPost> pageRows) {
-        List<String> userIds = pageRows.stream()
-                .map(CommPost::getUserId)
-                .filter(StringUtils::hasText)
-                .distinct()
-                .collect(Collectors.toList());
-        if (userIds.isEmpty()) {
-            return Map.of();
-        }
-        try {
-            Map<String, CommUserRef> authors = userGateway.findByUserIds(userIds);
-            if (authors == null) {
-                log.warn("作者信息网关返回 null，作者字段置空: batchSize={}", userIds.size());
-                return Map.of();
-            }
-            if (authors.isEmpty()) {
-                log.warn("作者信息批量查询无命中，作者字段置空: batchSize={}", userIds.size());
-            }
-            return authors;
-        } catch (RuntimeException exception) {
-            // 作者信息是展示增强，任何失败都不得中断 /feed
-            log.warn("作者信息装配失败，作者字段置空: batchSize={}, cause={}",
-                    userIds.size(), exception.getMessage());
-            return Map.of();
-        }
-    }
-
-    /**
-     * 组装信息流条目：帖子摘要 + 作者昵称/头像（未命中或字段空白一律为 {@code null}）
-     */
-    private List<CommDiscoverFeedItemView> assembleItems(List<CommPostView> views, Map<String, CommUserRef> authors) {
+    private List<CommDiscoverFeedItemView> assembleItems(List<CommPostView> views) {
         return views.stream()
-                .map(view -> {
-                    CommUserRef author = view.getUserId() == null ? null : authors.get(view.getUserId());
-                    return CommDiscoverFeedItemView.builder()
-                            .post(view)
-                            .authorName(author == null ? null : displayText(author.getNickname()))
-                            .authorAvatarUrl(author == null ? null : displayText(author.getAvatarUrl()))
-                            .build();
-                })
+                .map(view -> CommDiscoverFeedItemView.builder()
+                        .post(view)
+                        .authorName(view.getAuthorName())
+                        .authorAvatarUrl(view.getAuthorAvatarUrl())
+                        .build())
                 .collect(Collectors.toList());
-    }
-
-    private String displayText(String value) {
-        return StringUtils.hasText(value) ? value.trim() : null;
     }
 
     /**

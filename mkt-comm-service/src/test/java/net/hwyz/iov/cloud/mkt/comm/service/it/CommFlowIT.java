@@ -89,6 +89,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.times;
@@ -457,15 +458,27 @@ class CommFlowIT {
         assertTrue(feedAppService.feed("u3", "LATEST", 0, 10).getItems().stream()
                 .anyMatch(item -> pending.getPostId().equals(item.getPostId())), "群内帖子同时进入全局信息流");
 
-        CommException notMember = assertThrows(CommException.class,
-                () -> groupAppService.posts("u2", groupId, 0, 10));
-        assertEquals(CommErrorCode.COMM_GROUP_NOT_MEMBER.getCode(), notMember.getErrorCode().getCode());
-        assertThrows(CommException.class, () -> postAppService.detail("u2", pending.getPostId()));
+        // MKT-COMM-DSN-CR-005：群帖列表与详情公开只读，非成员/匿名可读但互动标志为 false
+        CommPageView<CommPostView> publicPosts = groupAppService.posts("u2", groupId, 0, 10);
+        assertEquals(1, publicPosts.getTotal(), "非成员可读群帖列表");
+        assertFalse(publicPosts.getItems().get(0).isLiked());
+        assertFalse(publicPosts.getItems().get(0).isFavorited());
+        assertFalse(publicPosts.getItems().get(0).isFollowed());
+        CommPostDetailView publicDetail = postAppService.detail("u2", published.getPostId());
+        assertEquals(published.getPostId(), publicDetail.getPost().getPostId(), "非成员可读群帖详情");
+        assertFalse(publicDetail.getPost().isLiked());
+        assertEquals(published.getPostId(),
+                postAppService.detail("", published.getPostId()).getPost().getPostId(), "匿名可读群帖详情");
         CommException notMemberPost = assertThrows(CommException.class,
                 () -> groupAppService.createPost("u2", groupId,
                         CommPostCmd.builder().content("非成员发帖").build()));
         assertEquals(CommErrorCode.COMM_GROUP_NOT_MEMBER.getCode(),
                 notMemberPost.getErrorCode().getCode());
+        CommException notMemberComment = assertThrows(CommException.class,
+                () -> commentAppService.create(CommCommentCmd.builder()
+                        .postId(published.getPostId()).content("非成员评论").operator("u2").build()));
+        assertEquals(CommErrorCode.COMM_GROUP_NOT_MEMBER.getCode(),
+                notMemberComment.getErrorCode().getCode());
 
         groupAppService.pin(OPERATOR, groupId, published.getPostId(), true);
         assertEquals(1, jdbcTemplate.queryForObject(
@@ -683,6 +696,8 @@ class CommFlowIT {
         for (int index = 0; index < 25; index++) {
             publish(post("u" + (index % 3), "作者帖子 " + index));
         }
+        // 发帖/审核链路的详情装配也会触发作者解析，计数前先清空调用记录，仅统计 /feed 翻页
+        clearInvocations(ciamUserService);
         doAnswer(invocation -> {
             UserInfoBatchRequest request = invocation.getArgument(0);
             return request.getUserIds().stream()
@@ -736,6 +751,108 @@ class CommFlowIT {
                 .forEach(item -> assertNull(item.getAuthorName(), "未命中作者静默缺省"));
     }
 
+    @Test
+    @DisplayName("AT-017：群帖列表公开只读、作者字段一次批量、置顶优先（MKT-COMM-DSN-CR-005）")
+    void 群帖列表公开只读与作者() {
+        CommGroupView group = createGroup("兴趣圈公开", GroupType.INTEREST, GroupJoinMode.FREE, 10);
+        String groupId = group.getGroupId();
+        groupMemberAppService.join("u1", groupId, null);
+        CommPostView first = publish(CommPostCmd.builder()
+                .operator("u1").groupId(groupId).content("群帖 A").build());
+        CommPostView second = publish(CommPostCmd.builder()
+                .operator("u1").groupId(groupId).content("群帖 B").build());
+        groupAppService.pin(OPERATOR, groupId, first.getPostId(), true);
+        // 待审核帖子不入群内流
+        groupAppService.createPost("u1", groupId, CommPostCmd.builder().content("待审核群帖").build());
+        stubAuthors();
+
+        clearInvocations(ciamUserService);
+        CommPageView<CommPostView> page = groupAppService.posts("", groupId, 0, 10);
+        assertEquals(2, page.getTotal(), "仅返回已发布帖子，匿名可读");
+        assertEquals(first.getPostId(), page.getItems().get(0).getPostId(), "群内置顶优先");
+        assertEquals(second.getPostId(), page.getItems().get(1).getPostId());
+        page.getItems().forEach(view -> {
+            assertEquals("nick-" + view.getUserId(), view.getAuthorName(), "作者昵称来自 CIAM");
+            assertEquals("https://oss/" + view.getUserId() + ".png", view.getAuthorAvatarUrl());
+            assertFalse(view.isLiked(), "无 viewer 时 liked=false");
+            assertFalse(view.isFavorited(), "无 viewer 时 favorited=false");
+            assertFalse(view.isFollowed(), "无 viewer 时 followed=false");
+        });
+        // 单次列表请求对 CIAM 的调用次数 = 1（不出现 N+1）
+        verify(ciamUserService, times(1)).getUserInfos(any());
+
+        // 非成员登录态同样可读，互动标志一律 false
+        CommPageView<CommPostView> nonMember = groupAppService.posts("u3", groupId, 0, 10);
+        assertEquals(2, nonMember.getTotal());
+        nonMember.getItems().forEach(view -> {
+            assertFalse(view.isLiked());
+            assertFalse(view.isFavorited());
+            assertFalse(view.isFollowed());
+        });
+    }
+
+    @Test
+    @DisplayName("AT-018：群帖详情匿名只读、帖子∪评论作者合并为一次批量")
+    void 群帖详情作者合并() {
+        CommGroupView group = createGroup("兴趣圈详情", GroupType.INTEREST, GroupJoinMode.FREE, 10);
+        String groupId = group.getGroupId();
+        groupMemberAppService.join("u1", groupId, null);
+        groupMemberAppService.join("u2", groupId, null);
+        CommPostView published = publish(CommPostCmd.builder()
+                .operator("u1").groupId(groupId).content("群帖详情").build());
+        commentAppService.create(CommCommentCmd.builder()
+                .postId(published.getPostId()).content("群内评论").operator("u2").build());
+        stubAuthors();
+
+        clearInvocations(ciamUserService);
+        CommPostDetailView detail = postAppService.detail("", published.getPostId());
+        assertEquals(published.getPostId(), detail.getPost().getPostId());
+        assertEquals("nick-u1", detail.getPost().getAuthorName());
+        assertEquals("https://oss/u1.png", detail.getPost().getAuthorAvatarUrl());
+        assertFalse(detail.getPost().isLiked());
+        assertEquals(1, detail.getComments().getItems().size());
+        assertEquals("nick-u2", detail.getComments().getItems().get(0).getAuthorName());
+        assertEquals("https://oss/u2.png", detail.getComments().getItems().get(0).getAuthorAvatarUrl());
+        // 详情：帖子作者 ∪ 评论作者合并后仅一次批量
+        verify(ciamUserService, times(1)).getUserInfos(any());
+    }
+
+    @Test
+    @DisplayName("AT-019：群帖读放开不影响写权限；CIAM 降级作者为 null；群解散 104019")
+    void 群帖只读边界() {
+        CommGroupView group = createGroup("兴趣圈边界", GroupType.INTEREST, GroupJoinMode.FREE, 10);
+        String groupId = group.getGroupId();
+        groupMemberAppService.join("u1", groupId, null);
+        CommPostView published = publish(CommPostCmd.builder()
+                .operator("u1").groupId(groupId).content("边界群帖").build());
+
+        // 写权限不变：非成员发帖/评论/置顶一律 104020
+        CommException createDenied = assertThrows(CommException.class,
+                () -> groupAppService.createPost("u2", groupId,
+                        CommPostCmd.builder().content("非成员发帖").build()));
+        assertEquals(CommErrorCode.COMM_GROUP_NOT_MEMBER.getCode(), createDenied.getErrorCode().getCode());
+        CommException commentDenied = assertThrows(CommException.class,
+                () -> commentAppService.create(CommCommentCmd.builder()
+                        .postId(published.getPostId()).content("非成员评论").operator("u2").build()));
+        assertEquals(CommErrorCode.COMM_GROUP_NOT_MEMBER.getCode(), commentDenied.getErrorCode().getCode());
+        CommException pinDenied = assertThrows(CommException.class,
+                () -> groupAppService.pin("u2", groupId, published.getPostId(), true));
+        assertEquals(CommErrorCode.COMM_GROUP_NOT_MEMBER.getCode(), pinDenied.getErrorCode().getCode());
+
+        // CIAM 降级：列表仍 200，作者字段全 null
+        doThrow(new IllegalStateException("CIAM down")).when(ciamUserService).getUserInfos(any());
+        CommPageView<CommPostView> degraded = groupAppService.posts("", groupId, 0, 10);
+        assertEquals(1, degraded.getTotal(), "CIAM 故障不使群帖列表失败或丢条");
+        assertNull(degraded.getItems().get(0).getAuthorName());
+        assertNull(degraded.getItems().get(0).getAuthorAvatarUrl());
+
+        // 群解散后 104019
+        groupMemberAppService.disband(OPERATOR, groupId);
+        CommException disbanded = assertThrows(CommException.class,
+                () -> groupAppService.posts("", groupId, 0, 10));
+        assertEquals(CommErrorCode.COMM_GROUP_NOT_FOUND.getCode(), disbanded.getErrorCode().getCode());
+    }
+
     private void assertInvalidCursor(String cursor) {
         CommException exception = assertThrows(CommException.class,
                 () -> discoverAppService.feed("latest", cursor, 10));
@@ -763,6 +880,17 @@ class CommFlowIT {
 
     private CommPostCmd post(String userId, String content) {
         return CommPostCmd.builder().operator(userId).content(content).build();
+    }
+
+    /** CIAM 作者信息 mock：按 userId 返回昵称/头像（MKT-COMM-DSN-CR-005） */
+    private void stubAuthors() {
+        doAnswer(invocation -> {
+            UserInfoBatchRequest request = invocation.getArgument(0);
+            return request.getUserIds().stream()
+                    .map(id -> UserBasicInfo.builder().userId(id).nickname("nick-" + id)
+                            .avatarUrl("https://oss/" + id + ".png").userStatus(1).build())
+                    .collect(Collectors.toList());
+        }).when(ciamUserService).getUserInfos(any());
     }
 
     private void assertUnique(String table, String index) {

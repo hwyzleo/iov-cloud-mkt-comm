@@ -5,6 +5,9 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import net.hwyz.iov.cloud.framework.web.context.SecurityContextHolder;
 import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.handler.CommExceptionHandler;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommPostCmd;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommCommentView;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPageView;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPostDetailView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPostView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommPostAppService;
 import net.hwyz.iov.cloud.mkt.comm.service.common.exception.CommErrorCode;
@@ -97,6 +100,29 @@ class MobileCommPostControllerTest {
         mockMvc.perform(get(BASE + "/cp_404"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("104000"));
+    }
+
+    @Test
+    @DisplayName("详情：出参含作者昵称/头像，缺失时为 null（MKT-COMM-DSN-CR-005）")
+    void 详情作者字段() throws Exception {
+        when(postAppService.detail(any(), any())).thenReturn(CommPostDetailView.builder()
+                .post(CommPostView.builder().postId("cp_1").userId("u1")
+                        .authorName("阿耀").authorAvatarUrl("https://oss/u1.png")
+                        .liked(false).favorited(false).followed(false).build())
+                .comments(CommPageView.<CommCommentView>builder()
+                        .items(java.util.List.of(CommCommentView.builder()
+                                .commentId("cc_1").userId("u2")
+                                .authorName(null).authorAvatarUrl(null).build()))
+                        .total(1).page(0).size(10).build())
+                .build());
+
+        mockMvc.perform(get(BASE + "/cp_1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.post.authorName").value("阿耀"))
+                .andExpect(jsonPath("$.data.post.authorAvatarUrl").value("https://oss/u1.png"))
+                .andExpect(jsonPath("$.data.comments.items[0].authorName").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.data.comments.items[0].authorAvatarUrl")
+                        .value(org.hamcrest.Matchers.nullValue()));
     }
 
     @Test

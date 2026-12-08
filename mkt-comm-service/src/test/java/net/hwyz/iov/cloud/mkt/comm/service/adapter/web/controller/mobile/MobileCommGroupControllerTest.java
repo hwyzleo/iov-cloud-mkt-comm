@@ -85,6 +85,27 @@ class MobileCommGroupControllerTest {
     }
 
     @Test
+    @DisplayName("群内信息流：匿名可读，作者字段存在且互动标志为 false（MKT-COMM-DSN-CR-005）")
+    void 匿名群内信息流() throws Exception {
+        SecurityContextHolder.setUserId(null);
+        when(groupAppService.posts("", "g1", 0, 10)).thenReturn(CommPageView.<CommPostView>builder()
+                .items(List.of(CommPostView.builder().postId("cp_1").userId("u1")
+                        .authorName("阿耀").authorAvatarUrl(null)
+                        .liked(false).favorited(false).followed(false).build()))
+                .total(1).page(0).size(10).build());
+
+        mockMvc.perform(get(BASE + "/g1/posts").param("page", "0").param("size", "10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].authorName").value("阿耀"))
+                .andExpect(jsonPath("$.data.items[0].authorAvatarUrl")
+                        .value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.data.items[0].liked").value(false))
+                .andExpect(jsonPath("$.data.items[0].favorited").value(false))
+                .andExpect(jsonPath("$.data.items[0].followed").value(false));
+        verify(groupAppService).posts("", "g1", 0, 10);
+    }
+
+    @Test
     @DisplayName("加入群组：身份取安全上下文，理由透传")
     void 加入群组() throws Exception {
         when(memberAppService.join("u1", "g1", "想加入")).thenReturn(

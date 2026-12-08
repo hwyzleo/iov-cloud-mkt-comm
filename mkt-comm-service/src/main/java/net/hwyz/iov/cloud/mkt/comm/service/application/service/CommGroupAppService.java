@@ -140,9 +140,11 @@ public class CommGroupAppService {
     }
 
     /**
-     * 群内信息流（US-031：仅成员，物理分页，群内置顶优先）
+     * 群内信息流（US-031 修订 / MKT-COMM-DSN-CR-005 §17.4：公开只读，物理分页，群内置顶优先）
+     * <p>
+     * 仅校验群存在且未解散，允许匿名与非成员读取；写操作仍要求群成员及对应角色。
      *
-     * @param viewer  当前用户
+     * @param viewer  当前用户（可为空：匿名只读）
      * @param groupId 群组标识
      * @param page    页码
      * @param size    页大小
@@ -151,8 +153,6 @@ public class CommGroupAppService {
     public CommPageView<CommPostView> posts(String viewer, String groupId, Integer page, Integer size) {
         String groupIdValue = CommGuard.requireText(groupId, "群组标识", 64);
         groupPolicy.requireViewable(groupIdValue);
-        String userId = CommGuard.requireUserId(viewer);
-        groupPolicy.requireMember(groupIdValue, userId);
         int[] paging = CommGuard.requirePage(page, size,
                 properties.getPageSizeDefault(), properties.getPageSizeMax());
         CommPage<CommPost> result = postRepository.search(CommPostQuery.builder()
@@ -161,7 +161,7 @@ public class CommGroupAppService {
                 .page(paging[0])
                 .size(paging[1])
                 .build());
-        return CommPageView.of(postAppService.toViews(result.getItems(), userId,
+        return CommPageView.of(postAppService.toViews(result.getItems(), viewer,
                         properties.getFeedImageLimit()),
                 result.getTotal(), result.getPage(), result.getSize(), view -> view);
     }
