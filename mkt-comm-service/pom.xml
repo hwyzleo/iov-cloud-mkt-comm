@@ -17,6 +17,8 @@
     <properties>
         <comm.version>0.0.1-SNAPSHOT</comm.version>
         <oss.version>0.0.1-SNAPSHOT</oss.version>
+        <!-- 父 POM 未统一管理 sec-ciam 版本，本地声明（MKT-COMM-DSN-CR-004 §4.4） -->
+        <ciam.version>0.0.1-SNAPSHOT</ciam.version>
     </properties>
 
     <dependencies>
@@ -56,6 +58,13 @@
             <groupId>net.hwyz.iov.cloud.edd</groupId>
             <artifactId>edd-mdm-api</artifactId>
             <version>${mdm.version}</version>
+        </dependency>
+
+        <!-- 用户信息契约：探索页 /feed 作者昵称/头像经 SEC-CIAM 批量只读引用（MKT-COMM-DSN-CR-004） -->
+        <dependency>
+            <groupId>net.hwyz.iov.cloud.sec</groupId>
+            <artifactId>sec-ciam-api</artifactId>
+            <version>${ciam.version}</version>
         </dependency>
 
         <!-- 数据库迁移：Flyway -->

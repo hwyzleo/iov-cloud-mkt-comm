@@ -6,6 +6,7 @@ import net.hwyz.iov.cloud.mkt.comm.api.service.CommunityFeedService;
 import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunityFeedCursorResponse;
 import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunityGroupPageResponse;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommCursorView;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommDiscoverFeedItemView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommGroupView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPageView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPostView;
@@ -28,6 +29,7 @@ import java.lang.reflect.Method;
 import java.time.Instant;
 import java.util.List;
 
+import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -61,20 +63,28 @@ class ServiceCommunityControllerTest {
     }
 
     @Test
-    @DisplayName("信息流：游标分页出参，不含 total/page/size")
+    @DisplayName("信息流：游标分页出参，不含 total/page/size，含作者昵称/头像")
     void 信息流() throws Exception {
-        when(discoverAppService.feed("hot", "cursor_1", 2)).thenReturn(CommCursorView.<CommPostView>builder()
-                .items(List.of(CommPostView.builder()
-                        .postId("cp_1").userId("u1").content("内容")
-                        .images(List.of("https://oss/1.jpg")).topics(List.of("用车"))
-                        .groupId("g1").createdAt(Instant.parse("2026-12-07T10:00:00Z"))
-                        .stat(CommStatView.builder().viewCount(10).likeCount(2).commentCount(1).build())
+        when(discoverAppService.feed("hot", "cursor_1", 2)).thenReturn(
+                CommCursorView.<CommDiscoverFeedItemView>builder()
+                .items(List.of(CommDiscoverFeedItemView.builder()
+                        .post(CommPostView.builder()
+                                .postId("cp_1").userId("u1").content("内容")
+                                .images(List.of("https://oss/1.jpg")).topics(List.of("用车"))
+                                .groupId("g1").createdAt(Instant.parse("2026-12-07T10:00:00Z"))
+                                .stat(CommStatView.builder().viewCount(10).likeCount(2).commentCount(1).build())
+                                .build())
+                        .authorName("阿耀")
+                        .authorAvatarUrl("https://oss/u1.png")
                         .build()))
                 .nextCursor("next_1").hasMore(true).build());
         mockMvc.perform(get(BASE + "/feed").param("type", "hot")
                         .param("cursor", "cursor_1").param("limit", "2"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].postId").value("cp_1"))
+                .andExpect(jsonPath("$.items[0].userId").value("u1"))
+                .andExpect(jsonPath("$.items[0].authorName").value("阿耀"))
+                .andExpect(jsonPath("$.items[0].authorAvatarUrl").value("https://oss/u1.png"))
                 .andExpect(jsonPath("$.items[0].groupId").value("g1"))
                 .andExpect(jsonPath("$.items[0].likeCount").value(2))
                 .andExpect(jsonPath("$.items[0].images[0]").value("https://oss/1.jpg"))
@@ -84,6 +94,24 @@ class ServiceCommunityControllerTest {
                 .andExpect(jsonPath("$.page").doesNotExist())
                 .andExpect(jsonPath("$.size").doesNotExist());
         verify(discoverAppService).feed("hot", "cursor_1", 2);
+    }
+
+    @Test
+    @DisplayName("信息流：作者字段可空（CIAM 降级），键仍存在于出参")
+    void 作者字段可空() throws Exception {
+        when(discoverAppService.feed(null, null, null)).thenReturn(
+                CommCursorView.<CommDiscoverFeedItemView>builder()
+                        .items(List.of(CommDiscoverFeedItemView.builder()
+                                .post(CommPostView.builder().postId("cp_1").userId("u1").content("内容").build())
+                                .build()))
+                        .nextCursor(null).hasMore(false).build());
+        mockMvc.perform(get(BASE + "/feed"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].authorName").hasJsonPath())
+                .andExpect(jsonPath("$.items[0].authorName").value(nullValue()))
+                .andExpect(jsonPath("$.items[0].authorAvatarUrl").hasJsonPath())
+                .andExpect(jsonPath("$.items[0].authorAvatarUrl").value(nullValue()))
+                .andExpect(jsonPath("$.items[0].postId").value("cp_1"));
     }
 
     @Test

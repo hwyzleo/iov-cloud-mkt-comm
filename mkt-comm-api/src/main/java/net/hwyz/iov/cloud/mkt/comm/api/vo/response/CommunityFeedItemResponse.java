@@ -14,6 +14,8 @@ import java.util.List;
  * <p>
  * MKT-COMM-DSN-CR-002 §13.3：仅返回公开可见的已发布帖子，不含待审核/已删除/已下架内容，
  * 也不含当前用户个性化状态（点赞/收藏/关注），由调用方按自身会话补齐。
+ * MKT-COMM-DSN-CR-004 §4.1：新增可空作者昵称/头像（来源 SEC-CIAM），
+ * 作者信息缺失或 CIAM 不可用时置 {@code null}（不伪造、不回退 userId），展示兜底由调用方决定。
  *
  * @author hwyz_leo
  */
@@ -34,6 +36,16 @@ public class CommunityFeedItemResponse implements Serializable {
      * 作者（复用现有用户体系 userId）
      */
     private String userId;
+
+    /**
+     * 作者昵称（来源 SEC-CIAM；缺失或降级为 {@code null}）
+     */
+    private String authorName;
+
+    /**
+     * 作者头像地址（来源 SEC-CIAM；缺失或降级为 {@code null}）
+     */
+    private String authorAvatarUrl;
 
     /**
      * 正文纯文本

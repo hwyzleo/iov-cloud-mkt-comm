@@ -20,6 +20,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommReviewCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommTargetCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommCursorView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommCommentView;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommDiscoverFeedItemView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommGroupView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPageView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPostDetailView;
@@ -53,6 +54,9 @@ import net.hwyz.iov.cloud.mkt.comm.service.common.enums.TargetType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.exception.CommErrorCode;
 import net.hwyz.iov.cloud.mkt.comm.service.common.exception.CommException;
 import net.hwyz.iov.cloud.mkt.comm.service.infrastructure.external.MdmCarLineClient;
+import net.hwyz.iov.cloud.sec.ciam.api.service.CiamUserService;
+import net.hwyz.iov.cloud.sec.ciam.api.vo.UserBasicInfo;
+import net.hwyz.iov.cloud.sec.ciam.api.vo.UserInfoBatchRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -76,6 +80,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -83,6 +88,11 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -173,6 +183,10 @@ class CommFlowIT {
 
     @MockBean
     private MdmCarLineClient mdmCarLineClient;
+
+    /** CIAM 用户信息批量查询（MKT-COMM-DSN-CR-004）：集成测试以 mock 替代，不连真实 CIAM */
+    @MockBean
+    private CiamUserService ciamUserService;
 
     @BeforeEach
     void cleanUp() {
@@ -591,11 +605,11 @@ class CommFlowIT {
         CommPostView published = publish(post("u1", "探索页帖子"));
         postAppService.create(post("u1", "待审核不入流"));
 
-        CommCursorView<CommPostView> feed = discoverAppService.feed("latest", null, 10);
+        CommCursorView<CommDiscoverFeedItemView> feed = discoverAppService.feed("latest", null, 10);
         assertEquals(1, feed.getItems().size());
         assertFalse(feed.isHasMore());
         assertNull(feed.getNextCursor());
-        assertEquals(published.getPostId(), feed.getItems().get(0).getPostId());
+        assertEquals(published.getPostId(), feed.getItems().get(0).getPost().getPostId());
         assertEquals(1, discoverAppService.feed("hot", null, 10).getItems().size());
 
         CommGroupView carFriend = createGroup("探索车友群", GroupType.CAR_FRIEND, GroupJoinMode.FREE, 10);
@@ -620,9 +634,9 @@ class CommFlowIT {
         int pages = 0;
         boolean hasMore;
         do {
-            CommCursorView<CommPostView> page = discoverAppService.feed("latest", cursor, 10);
+            CommCursorView<CommDiscoverFeedItemView> page = discoverAppService.feed("latest", cursor, 10);
             assertTrue(page.getItems().size() <= 10);
-            page.getItems().forEach(item -> latestIds.add(item.getPostId()));
+            page.getItems().forEach(item -> latestIds.add(item.getPost().getPostId()));
             cursor = page.getNextCursor();
             hasMore = page.isHasMore();
             pages++;
@@ -640,8 +654,8 @@ class CommFlowIT {
         int hotPages = 0;
         boolean hotMore;
         do {
-            CommCursorView<CommPostView> page = discoverAppService.feed("hot", hotCursor, 10);
-            page.getItems().forEach(item -> hotIds.add(item.getPostId()));
+            CommCursorView<CommDiscoverFeedItemView> page = discoverAppService.feed("hot", hotCursor, 10);
+            page.getItems().forEach(item -> hotIds.add(item.getPost().getPostId()));
             hotCursor = page.getNextCursor();
             hotMore = page.isHasMore();
             hotPages++;
@@ -661,6 +675,65 @@ class CommFlowIT {
                     () -> discoverAppService.feed("hot", latestCursor, 10));
             assertEquals(CommErrorCode.COMM_INVALID_ARGUMENT.getCode(), mismatch.getErrorCode().getCode());
         }
+    }
+
+    @Test
+    @DisplayName("AT-016：探索页作者信息单页一次批量、降级为空、部分未命中秋默缺省")
+    void 探索页作者信息() {
+        for (int index = 0; index < 25; index++) {
+            publish(post("u" + (index % 3), "作者帖子 " + index));
+        }
+        doAnswer(invocation -> {
+            UserInfoBatchRequest request = invocation.getArgument(0);
+            return request.getUserIds().stream()
+                    .map(id -> UserBasicInfo.builder().userId(id).nickname("nick-" + id)
+                            .avatarUrl("https://oss/" + id + ".png").userStatus(1).build())
+                    .collect(Collectors.toList());
+        }).when(ciamUserService).getUserInfos(any());
+
+        List<String> ids = new ArrayList<>();
+        String cursor = null;
+        int pages = 0;
+        boolean hasMore;
+        do {
+            CommCursorView<CommDiscoverFeedItemView> page = discoverAppService.feed("latest", cursor, 10);
+            page.getItems().forEach(item -> {
+                ids.add(item.getPost().getPostId());
+                assertEquals("nick-" + item.getPost().getUserId(), item.getAuthorName());
+                assertEquals("https://oss/" + item.getPost().getUserId() + ".png", item.getAuthorAvatarUrl());
+            });
+            cursor = page.getNextCursor();
+            hasMore = page.isHasMore();
+            pages++;
+        } while (hasMore && pages < 10);
+        assertEquals(25, ids.size());
+        assertEquals(25, new HashSet<>(ids).size(), "作者信息不改变游标翻页结果");
+        assertEquals(3, pages);
+        // 单页 CIAM 调用次数 = 1（不出现 N+1）
+        verify(ciamUserService, times(pages)).getUserInfos(any());
+
+        // CIAM 不可用：/feed 仍正常返回，作者字段全 null
+        doThrow(new IllegalStateException("CIAM down")).when(ciamUserService).getUserInfos(any());
+        CommCursorView<CommDiscoverFeedItemView> degraded = discoverAppService.feed("latest", null, 10);
+        assertEquals(10, degraded.getItems().size(), "CIAM 故障不使 /feed 失败或丢条");
+        degraded.getItems().forEach(item -> {
+            assertNull(item.getAuthorName());
+            assertNull(item.getAuthorAvatarUrl());
+        });
+
+        // 部分未命中：缺失用户静默缺省（不伪造、不回退 userId）
+        doAnswer(invocation -> {
+            UserInfoBatchRequest request = invocation.getArgument(0);
+            return List.of(UserBasicInfo.builder()
+                    .userId(request.getUserIds().get(0)).nickname("only-one").build());
+        }).when(ciamUserService).getUserInfos(any());
+        CommCursorView<CommDiscoverFeedItemView> partial = discoverAppService.feed("latest", null, 10);
+        String hitUserId = partial.getItems().get(0).getPost().getUserId();
+        assertEquals("only-one", partial.getItems().get(0).getAuthorName());
+        assertNull(partial.getItems().get(0).getAuthorAvatarUrl());
+        partial.getItems().stream()
+                .filter(item -> !hitUserId.equals(item.getPost().getUserId()))
+                .forEach(item -> assertNull(item.getAuthorName(), "未命中作者静默缺省"));
     }
 
     private void assertInvalidCursor(String cursor) {

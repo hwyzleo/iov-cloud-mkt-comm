@@ -5,6 +5,7 @@ import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunityFeedItemResponse;
 import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunityGroupItemResponse;
 import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunityGroupPageResponse;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommCursorView;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommDiscoverFeedItemView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommGroupView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPageView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPostView;
@@ -24,12 +25,12 @@ public final class CommServiceAssembler {
     }
 
     /**
-     * 信息流游标分页出参（MKT-COMM-DSN-CR-003 §4.1）
+     * 信息流游标分页出参（MKT-COMM-DSN-CR-003 §4.1 / MKT-COMM-DSN-CR-004 §4.1）
      *
      * @param page 应用游标视图
      * @return API 游标分页出参
      */
-    public static CommunityFeedCursorResponse toFeedCursor(CommCursorView<CommPostView> page) {
+    public static CommunityFeedCursorResponse toFeedCursor(CommCursorView<CommDiscoverFeedItemView> page) {
         List<CommunityFeedItemResponse> items = page.getItems() == null ? List.of()
                 : page.getItems().stream().map(CommServiceAssembler::toFeedItem).collect(Collectors.toList());
         return CommunityFeedCursorResponse.builder()
@@ -56,11 +57,14 @@ public final class CommServiceAssembler {
                 .build();
     }
 
-    private static CommunityFeedItemResponse toFeedItem(CommPostView view) {
+    private static CommunityFeedItemResponse toFeedItem(CommDiscoverFeedItemView item) {
+        CommPostView view = item.getPost();
         CommStatView stat = view.getStat();
         return CommunityFeedItemResponse.builder()
                 .postId(view.getPostId())
                 .userId(view.getUserId())
+                .authorName(item.getAuthorName())
+                .authorAvatarUrl(item.getAuthorAvatarUrl())
                 .content(view.getContent())
                 .images(view.getImages() == null ? List.of() : view.getImages())
                 .topics(view.getTopics() == null ? List.of() : view.getTopics())

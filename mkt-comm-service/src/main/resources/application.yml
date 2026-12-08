@@ -14,6 +14,17 @@ spring:
   jackson:
     serialization:
       write-dates-as-timestamps: false
+  cloud:
+    openfeign:
+      client:
+        config:
+          # SEC-CIAM 用户信息批量查询（MKT-COMM-DSN-CR-004）：位于探索页 /feed 主链路上，
+          # 必须给 CIAM 抖动设上限（connect/read ≤ 500ms），超时由 CiamUserGatewayImpl 降级为作者字段 null。
+          # 说明：不全局开启 feign CircuitBreaker/Sentinel fallback，避免改变 MdmCarLineClient
+          # “车系不存在(404) / 主数据不可用(5xx)” 的原始 HTTP 语义（MKT-COMM-DSN-CR-002 修订补充 1）。
+          ciamUserService:
+            connect-timeout: 500
+            read-timeout: 500
 
 mybatis-plus:
   mapper-locations: classpath*:mappers/*.xml
