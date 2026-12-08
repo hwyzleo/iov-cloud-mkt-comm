@@ -15,6 +15,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommGroupUpdat
 import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommHandleReportRequest;
 import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommLikeRequest;
 import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommNotificationReadRequest;
+import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommOperatorPostRequest;
 import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommPostCreateRequest;
 import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommPostUpdateRequest;
 import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommPrivacyRequest;
@@ -31,6 +32,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommFollowCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommGroupActionCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommGroupCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommNotificationReadCmd;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommOperatorPostCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommPostCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommPrivacyCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommReportCmd;
@@ -84,6 +86,28 @@ public final class CommWebAssembler {
                 .content(request.getContent())
                 .images(request.getImages())
                 .operator(userId)
+                .build();
+    }
+
+    public static CommOperatorPostCmd toOperatorCreateCmd(CommOperatorPostRequest request, String operator) {
+        return CommOperatorPostCmd.builder()
+                .authorUserId(request.getAuthorUserId())
+                .content(request.getContent())
+                .images(request.getImages())
+                .repostOfPostId(request.getRepostOfPostId())
+                .groupId(request.getGroupId())
+                .operator(operator)
+                .build();
+    }
+
+    public static CommOperatorPostCmd toOperatorUpdateCmd(String postId, CommOperatorPostRequest request,
+                                                          String operator) {
+        return CommOperatorPostCmd.builder()
+                .postId(postId)
+                .authorUserId(request.getAuthorUserId())
+                .content(request.getContent())
+                .images(request.getImages())
+                .operator(operator)
                 .build();
     }
 

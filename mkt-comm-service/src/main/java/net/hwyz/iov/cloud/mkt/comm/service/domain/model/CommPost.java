@@ -4,6 +4,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import net.hwyz.iov.cloud.mkt.comm.service.common.enums.PostSource;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.PostStatus;
 
 import java.time.Instant;
@@ -54,6 +55,11 @@ public class CommPost {
     private Boolean groupPinned;
 
     private PostStatus status;
+
+    /**
+     * 内容来源（USER 用户发布 / OPERATOR 运营发布，MKT-COMM-DSN-CR-006 US-037）
+     */
+    private PostSource source;
 
     /**
      * 下架前状态（仅 OFFLINE 有值）
@@ -115,6 +121,15 @@ public class CommPost {
      */
     public boolean inGroup() {
         return groupId != null && !groupId.isEmpty();
+    }
+
+    /**
+     * 是否运营后台发布（来源判定，MKT-COMM-DSN-CR-006）
+     *
+     * @return 是否运营发布
+     */
+    public boolean operatorSource() {
+        return source == PostSource.OPERATOR;
     }
 
     /**

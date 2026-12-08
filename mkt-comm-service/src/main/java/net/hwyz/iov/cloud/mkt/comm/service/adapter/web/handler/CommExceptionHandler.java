@@ -124,7 +124,8 @@ public class CommExceptionHandler {
                 || CommErrorCode.COMM_TOPIC_NOT_FOUND.getCode().equals(code)
                 || CommErrorCode.COMM_REPORT_NOT_FOUND.getCode().equals(code)
                 || CommErrorCode.COMM_GROUP_NOT_FOUND.getCode().equals(code)
-                || CommErrorCode.COMM_GROUP_JOIN_REQUEST_NOT_FOUND.getCode().equals(code)) {
+                || CommErrorCode.COMM_GROUP_JOIN_REQUEST_NOT_FOUND.getCode().equals(code)
+                || CommErrorCode.COMM_AUTHOR_NOT_FOUND.getCode().equals(code)) {
             return HttpStatus.NOT_FOUND;
         }
         if (CommErrorCode.COMM_DUPLICATE_OPERATION.getCode().equals(code)

@@ -7,18 +7,21 @@ import net.hwyz.iov.cloud.framework.security.annotation.RequiresPermissions;
 import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.assembler.CommWebAssembler;
 import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.support.OperatorResolver;
 import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommBatchReviewRequest;
+import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommOperatorPostRequest;
 import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommReviewRequest;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommBatchReviewView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPageView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPostDetailView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPostView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommPostAppService;
+import net.hwyz.iov.cloud.mkt.comm.service.common.enums.PostSource;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.PostStatus;
 import net.hwyz.iov.cloud.mkt.comm.service.common.util.CommGuard;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -41,9 +44,10 @@ public class MptCommPostController {
     private final CommPostAppService postAppService;
 
     /**
-     * 帖子审核列表（物理分页，可按状态/时间筛选）
+     * 帖子审核列表（物理分页，可按状态/来源/时间筛选）
      *
      * @param status    状态（可空）
+     * @param source    内容来源（可空=不限，USER/OPERATOR）
      * @param keyword   正文关键词（可空）
      * @param startTime 起始时间（可空）
      * @param endTime   结束时间（可空）
@@ -55,6 +59,7 @@ public class MptCommPostController {
     @GetMapping("/review/list")
     public ApiResponse<CommPageView<CommPostView>> reviewList(
             @RequestParam(value = "status", required = false) String status,
+            @RequestParam(value = "source", required = false) String source,
             @RequestParam(value = "keyword", required = false) String keyword,
             @RequestParam(value = "startTime", required = false)
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant startTime,
@@ -64,7 +69,36 @@ public class MptCommPostController {
             @RequestParam(value = "size", required = false) Integer size) {
         return ApiResponse.ok(postAppService.reviewList(
                 CommGuard.parseEnum(status, PostStatus.class, null, "status"),
+                CommGuard.parseEnum(source, PostSource.class, null, "source"),
                 keyword, startTime, endTime, page, size));
+    }
+
+    /**
+     * 运营后台发帖（US-037：免审直发，作者为真实社区账号）
+     *
+     * @param request 发帖请求
+     * @return 帖子视图
+     */
+    @RequiresPermissions("mkt:comm:publish")
+    @PostMapping
+    public ApiResponse<CommPostView> create(@RequestBody @Valid CommOperatorPostRequest request) {
+        return ApiResponse.ok(postAppService.createByOperator(
+                CommWebAssembler.toOperatorCreateCmd(request, OperatorResolver.currentOperator())));
+    }
+
+    /**
+     * 运营后台编辑帖子（仅运营来源、仅正文与图片，保持已发布）
+     *
+     * @param postId  帖子标识
+     * @param request 编辑请求
+     * @return 帖子视图
+     */
+    @RequiresPermissions("mkt:comm:publish")
+    @PutMapping("/{postId}")
+    public ApiResponse<CommPostView> update(@PathVariable("postId") String postId,
+                                            @RequestBody @Valid CommOperatorPostRequest request) {
+        return ApiResponse.ok(postAppService.updateByOperator(CommWebAssembler.toOperatorUpdateCmd(
+                postId, request, OperatorResolver.currentOperator())));
     }
 
     /**

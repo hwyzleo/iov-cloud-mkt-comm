@@ -8,6 +8,7 @@ import net.hwyz.iov.cloud.framework.mysql.config.MyBatisMetaObjectHandler;
 import net.hwyz.iov.cloud.framework.mysql.config.MyBatisPlusConfig;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommCommentCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommGroupCmd;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommOperatorPostCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommFavoriteCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommFollowCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommBanCmd;
@@ -45,6 +46,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.common.enums.FavoriteVisibility;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.GroupJoinMode;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.GroupType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.NotificationType;
+import net.hwyz.iov.cloud.mkt.comm.service.common.enums.PostSource;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.PostStatus;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.ProfileVisibility;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.ReportHandleResult;
@@ -851,6 +853,123 @@ class CommFlowIT {
         CommException disbanded = assertThrows(CommException.class,
                 () -> groupAppService.posts("", groupId, 0, 10));
         assertEquals(CommErrorCode.COMM_GROUP_NOT_FOUND.getCode(), disbanded.getErrorCode().getCode());
+    }
+
+    @Test
+    @DisplayName("AT-020：运营发帖免审直发、来源落库、话题计数、信息流可见且不入待审")
+    void 运营发帖() {
+        stubAuthors();
+        CommPostView created = postAppService.createByOperator(CommOperatorPostCmd.builder()
+                .authorUserId("u_official").operator(OPERATOR).content("官方公告 #活动#").build());
+
+        assertEquals(PostStatus.PUBLISHED.name(), created.getStatus(), "免审直发");
+        assertEquals("OPERATOR", created.getSource());
+        assertEquals("u_official", created.getUserId(), "作者为选择的账号，不是操作人");
+        assertEquals("OPERATOR", jdbcTemplate.queryForObject(
+                "SELECT source FROM comm_post WHERE post_id = ?", String.class, created.getPostId()));
+        assertEquals(OPERATOR, jdbcTemplate.queryForObject(
+                "SELECT review_user FROM comm_post WHERE post_id = ?", String.class, created.getPostId()),
+                "审计：审核人记后台操作人");
+        assertEquals(OPERATOR, jdbcTemplate.queryForObject(
+                "SELECT create_by FROM comm_post WHERE post_id = ?", String.class, created.getPostId()));
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT post_count FROM comm_topic WHERE name = '活动'", Integer.class), "话题计数 +1");
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM comm_post_stat WHERE post_id = ?", Integer.class, created.getPostId()));
+
+        // 已发布口径：立即进入 APP 信息流
+        CommPageView<CommPostView> feed = feedAppService.feed("u_reader", "LATEST", 0, 10);
+        assertEquals(1, feed.getTotal());
+        assertEquals(created.getPostId(), feed.getItems().get(0).getPostId());
+
+        // 待审列表不含运营直发内容；内容管理可按来源筛选
+        assertEquals(0, postAppService.reviewList(PostStatus.PENDING_REVIEW, null, null, null, null, 0, 10)
+                .getTotal());
+        assertEquals(1, postAppService.reviewList(PostStatus.PUBLISHED, PostSource.OPERATOR,
+                null, null, null, 0, 10).getTotal());
+        assertEquals(0, postAppService.reviewList(PostStatus.PUBLISHED, PostSource.USER,
+                null, null, null, 0, 10).getTotal());
+
+        // 不向作者发「审核结果」通知
+        assertEquals(0, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM comm_notification WHERE user_id = 'u_official' AND type = 'POST_REVIEW'",
+                Integer.class));
+    }
+
+    @Test
+    @DisplayName("AT-021：运营编辑保持已发布并重算话题；用户发布的帖子拒绝改写")
+    void 运营编辑保持已发布() {
+        stubAuthors();
+        CommPostView created = postAppService.createByOperator(CommOperatorPostCmd.builder()
+                .authorUserId("u_official").operator(OPERATOR).content("原标题 #旧话题#").build());
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT post_count FROM comm_topic WHERE name = '旧话题'", Integer.class));
+
+        CommPostView updated = postAppService.updateByOperator(CommOperatorPostCmd.builder()
+                .postId(created.getPostId()).authorUserId("u_official").operator(OPERATOR)
+                .content("新标题 #新话题#").build());
+
+        assertEquals("新标题 #新话题#", updated.getContent());
+        assertEquals(PostStatus.PUBLISHED.name(), updated.getStatus(), "编辑不重新送审");
+        assertEquals("OPERATOR", jdbcTemplate.queryForObject(
+                "SELECT source FROM comm_post WHERE post_id = ?", String.class, created.getPostId()));
+        assertEquals(0, jdbcTemplate.queryForObject(
+                "SELECT post_count FROM comm_topic WHERE name = '旧话题'", Integer.class), "旧话题计数回退");
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT post_count FROM comm_topic WHERE name = '新话题'", Integer.class), "新话题计数 +1");
+
+        // 用户发布的帖子不允许通过后台编辑入口改写
+        CommPostView userPost = publish(post("u1", "用户帖子"));
+        CommException denied = assertThrows(CommException.class,
+                () -> postAppService.updateByOperator(CommOperatorPostCmd.builder()
+                        .postId(userPost.getPostId()).operator(OPERATOR).content("后台改写").build()));
+        assertEquals(CommErrorCode.COMM_NO_PERMISSION.getCode(), denied.getErrorCode().getCode());
+    }
+
+    @Test
+    @DisplayName("AT-022：作者不存在 104029、作者封禁 104008、封禁群 104024、拦截级敏感词 104005")
+    void 运营发帖异常面() {
+        // 作者账号不存在（CIAM 未命中）
+        doAnswer(invocation -> List.of()).when(ciamUserService).getUserInfos(any());
+        CommException authorMissing = assertThrows(CommException.class,
+                () -> postAppService.createByOperator(CommOperatorPostCmd.builder()
+                        .authorUserId("u_missing").operator(OPERATOR).content("公告").build()));
+        assertEquals(CommErrorCode.COMM_AUTHOR_NOT_FOUND.getCode(), authorMissing.getErrorCode().getCode());
+        assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM comm_post", Integer.class));
+
+        // 作者禁言/封禁生效中（不豁免）
+        stubAuthors();
+        userBanAppService.ban(CommBanCmd.builder()
+                .userId("u_official").banType(BanType.MUTE).reason("刷屏").operator(OPERATOR).build());
+        CommException authorBanned = assertThrows(CommException.class,
+                () -> postAppService.createByOperator(CommOperatorPostCmd.builder()
+                        .authorUserId("u_official").operator(OPERATOR).content("公告").build()));
+        assertEquals(CommErrorCode.COMM_USER_BANNED.getCode(), authorBanned.getErrorCode().getCode());
+        userBanAppService.unban("u_official", OPERATOR);
+
+        // 封禁群禁止新增内容（运营非成员也不得绕过）
+        CommGroupView group = createGroup("封禁群", GroupType.INTEREST, GroupJoinMode.FREE, 10);
+        groupAppService.ban(group.getGroupId(), OPERATOR);
+        CommException groupBanned = assertThrows(CommException.class,
+                () -> postAppService.createByOperator(CommOperatorPostCmd.builder()
+                        .authorUserId("u_official").operator(OPERATOR)
+                        .content("群公告").groupId(group.getGroupId()).build()));
+        assertEquals(CommErrorCode.COMM_GROUP_BANNED.getCode(), groupBanned.getErrorCode().getCode());
+
+        // 群不存在/已解散
+        CommException groupMissing = assertThrows(CommException.class,
+                () -> postAppService.createByOperator(CommOperatorPostCmd.builder()
+                        .authorUserId("u_official").operator(OPERATOR)
+                        .content("群公告").groupId("g_missing").build()));
+        assertEquals(CommErrorCode.COMM_GROUP_NOT_FOUND.getCode(), groupMissing.getErrorCode().getCode());
+
+        // 拦截级敏感词（免审不等于免检）
+        sensitiveWordAppService.create(CommSensitiveWordCmd.builder()
+                .word("违禁词").level(SensitiveLevel.BLOCK).operator(OPERATOR).build());
+        CommException blocked = assertThrows(CommException.class,
+                () -> postAppService.createByOperator(CommOperatorPostCmd.builder()
+                        .authorUserId("u_official").operator(OPERATOR).content("含违禁词公告").build()));
+        assertEquals(CommErrorCode.COMM_SENSITIVE_HIT.getCode(), blocked.getErrorCode().getCode());
     }
 
     private void assertInvalidCursor(String cursor) {

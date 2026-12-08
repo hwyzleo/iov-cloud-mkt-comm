@@ -3,6 +3,7 @@ package net.hwyz.iov.cloud.mkt.comm.service.application.service;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.hwyz.iov.cloud.mkt.comm.service.application.assembler.CommViewAssembler;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommOperatorPostCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommPostCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommReviewCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommBatchReviewView;
@@ -12,6 +13,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPostDetail
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPostView;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.CommentStatus;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.NotificationType;
+import net.hwyz.iov.cloud.mkt.comm.service.common.enums.PostSource;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.PostStatus;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.SensitiveLevel;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.TargetType;
@@ -22,6 +24,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.common.util.CommGuard;
 import net.hwyz.iov.cloud.mkt.comm.service.common.util.CommIdGenerator;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommComment;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommCommentQuery;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommGroup;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPage;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPost;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPostImage;
@@ -138,6 +141,7 @@ public class CommPostAppService {
                 .groupId(groupId)
                 .groupPinned(false)
                 .status(PostStatus.PENDING_REVIEW)
+                .source(PostSource.USER)
                 .sensitiveHit(hit == SensitiveLevel.MANUAL)
                 .createBy(userId)
                 .createTime(now)
@@ -151,6 +155,155 @@ public class CommPostAppService {
         log.info("社区发帖提交待审核: postId={}, userId={}, sensitiveHit={}",
                 post.getPostId(), userId, hit != null);
         return detailView(userId, post.getPostId(), Integer.MAX_VALUE).getPost();
+    }
+
+    /**
+     * 运营后台发帖（US-037：免审直发 + 审计留痕）
+     * <p>
+     * 与 {@link #create} 的关键差异（MKT-COMM-DSN-CR-006 §18.6）：
+     * <ul>
+     *   <li>作者（{@code authorUserId}）与操作人（{@code operator}）分离；</li>
+     *   <li>作者必须为真实 CIAM 账号，未命中/降级一律拒绝（104029，fail-closed）；</li>
+     *   <li>免审直发 {@code PUBLISHED} 且来源标记 {@code OPERATOR}，审核字段记操作人；</li>
+     *   <li>账号处置策略<b>不豁免</b>（作者禁言/封禁生效中 → 104008）；</li>
+     *   <li>挂群组发帖免成员/群禁言校验，但群不存在/已解散（104019）与群封禁（104024）仍拒绝。</li>
+     * </ul>
+     *
+     * @param cmd 运营发帖命令
+     * @return 帖子视图（后台视角，含来源与全部图片）
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public CommPostView createByOperator(CommOperatorPostCmd cmd) {
+        String operator = CommGuard.requireOperator(cmd.getOperator());
+        String authorUserId = CommGuard.requireText(cmd.getAuthorUserId(), "作者账号", 64);
+        // 作者存在性（fail-closed）：未命中与 CIAM 降级同样拒绝，避免发到不存在的账号
+        Map<String, CommUserRef> authors = authorResolver.resolve(List.of(authorUserId));
+        if (!authors.containsKey(authorUserId)) {
+            throw new CommException(CommErrorCode.COMM_AUTHOR_NOT_FOUND,
+                    "作者账号不存在或账号服务不可用: " + authorUserId);
+        }
+        // 账号处置策略不豁免（US-037）
+        banPolicy.requireCanPublish(authorUserId);
+        String content = normalizeContent(cmd.getContent());
+        List<String> images = normalizeImages(cmd.getImages());
+        String repostOf = StringUtils.hasText(cmd.getRepostOfPostId()) ? cmd.getRepostOfPostId().trim() : "";
+        String groupId = StringUtils.hasText(cmd.getGroupId())
+                ? CommGuard.requireText(cmd.getGroupId(), "群组标识", 64) : "";
+        if (!groupId.isEmpty()) {
+            // 运营通常不是群成员：仅校验群存在/未解散（104019）+ 未封禁（104024），跳过成员与群禁言校验
+            CommGroup group = groupPolicy.requireViewable(groupId);
+            groupPolicy.requireWritable(group);
+        }
+        if (content.isEmpty() && images.isEmpty() && repostOf.isEmpty()) {
+            throw new CommException(CommErrorCode.COMM_CONTENT_EMPTY, "正文与图片不能同时为空");
+        }
+        if (content.length() > properties.getPostMaxLength()) {
+            throw new CommException(CommErrorCode.COMM_CONTENT_TOO_LONG,
+                    "帖子正文不得超过 " + properties.getPostMaxLength() + " 字");
+        }
+        if (!repostOf.isEmpty()) {
+            CommPost original = postRepository.findByPostId(repostOf)
+                    .orElseThrow(() -> new CommException(CommErrorCode.COMM_POST_NOT_FOUND, "原帖不存在: " + repostOf));
+            if (!original.getStatus().visible()) {
+                throw new CommException(CommErrorCode.COMM_POST_NOT_FOUND, "原帖不可见: " + repostOf);
+            }
+        }
+        SensitiveLevel hit = sensitiveWordFilter.match(content);
+        if (hit == SensitiveLevel.BLOCK) {
+            throw new CommException(CommErrorCode.COMM_SENSITIVE_HIT, "内容命中拦截级敏感词");
+        }
+        Instant now = Instant.now(commClock);
+        CommPost post = CommPost.builder()
+                .postId(CommIdGenerator.postId())
+                .userId(authorUserId)
+                .content(content)
+                .repostOfPostId(repostOf)
+                .groupId(groupId)
+                .groupPinned(false)
+                .status(PostStatus.PUBLISHED)
+                .source(PostSource.OPERATOR)
+                .sensitiveHit(hit == SensitiveLevel.MANUAL)
+                .reviewUser(operator)
+                .reviewTime(now)
+                .createBy(operator)
+                .createTime(now)
+                .modifyBy(operator)
+                .modifyTime(now)
+                .build();
+        postRepository.insert(post);
+        saveImages(post.getPostId(), images, operator, now);
+        linkTopics(post.getPostId(), content, operator, now);
+        postStatRepository.ensure(post.getPostId(), authorUserId, now);
+        // 副作用对齐 review(approved=true)，但不向作者发送「审核结果」通知
+        adjustTopicCounts(topicIdsOf(post.getPostId()), 1);
+        if (post.repost()) {
+            postStatRepository.increaseShare(post.getRepostOfPostId(), 1, operator, now);
+        }
+        notificationDispatcher.notifyAll(CommMentionParser.parse(content), operator,
+                NotificationType.MENTION, post.getPostId(), "帖子中提到了你");
+        log.info("社区运营发帖（免审直发）: postId={}, authorUserId={}, operator={}, sensitiveHit={}",
+                post.getPostId(), authorUserId, operator, hit != null);
+        return toViews(List.of(post), null, Integer.MAX_VALUE, authors).get(0);
+    }
+
+    /**
+     * 运营后台编辑帖子（US-037：仅运营来源、仅正文与图片、保持已发布）
+     * <p>
+     * 用户发布的帖子不允许通过该入口改写（104002），必须走内容处置（下架/恢复/强删）。
+     *
+     * @param cmd 运营编辑命令
+     * @return 帖子视图
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public CommPostView updateByOperator(CommOperatorPostCmd cmd) {
+        String operator = CommGuard.requireOperator(cmd.getOperator());
+        String postId = CommGuard.requireText(cmd.getPostId(), "帖子标识", 64);
+        CommPost post = requirePost(postId);
+        if (!post.operatorSource()) {
+            throw new CommException(CommErrorCode.COMM_NO_PERMISSION,
+                    "用户发布的帖子请使用内容处置（下架/恢复/强制删除）");
+        }
+        if (StringUtils.hasText(cmd.getAuthorUserId())
+                && !cmd.getAuthorUserId().trim().equals(post.getUserId())) {
+            throw new CommException(CommErrorCode.COMM_NO_PERMISSION, "发布后不允许变更作者账号");
+        }
+        if (post.getStatus() != PostStatus.PUBLISHED) {
+            throw new CommException(CommErrorCode.COMM_STATE_CONFLICT,
+                    "仅已发布的运营帖子可编辑，当前状态: " + post.getStatus());
+        }
+        String content = normalizeContent(cmd.getContent());
+        List<String> images = normalizeImages(cmd.getImages());
+        if (content.isEmpty() && images.isEmpty() && !post.repost()) {
+            throw new CommException(CommErrorCode.COMM_CONTENT_EMPTY, "正文与图片不能同时为空");
+        }
+        if (content.length() > properties.getPostMaxLength()) {
+            throw new CommException(CommErrorCode.COMM_CONTENT_TOO_LONG,
+                    "帖子正文不得超过 " + properties.getPostMaxLength() + " 字");
+        }
+        SensitiveLevel hit = sensitiveWordFilter.match(content);
+        if (hit == SensitiveLevel.BLOCK) {
+            throw new CommException(CommErrorCode.COMM_SENSITIVE_HIT, "内容命中拦截级敏感词");
+        }
+        Instant now = Instant.now(commClock);
+        List<String> oldTopicIds = topicIdsOf(postId);
+        CommPost update = post.toBuilder()
+                .content(content)
+                .sensitiveHit(hit == SensitiveLevel.MANUAL)
+                .modifyBy(operator)
+                .modifyTime(now)
+                .build();
+        // 保持已发布的写入路径（与作者编辑重新送审区分，MKT-COMM-DSN-CR-006 §18.7）
+        if (postRepository.updatePublishedContent(update, List.of(PostStatus.PUBLISHED)) == 0) {
+            throw new CommException(CommErrorCode.COMM_STATE_CONFLICT, "帖子状态已被修改，请刷新后重试");
+        }
+        postImageRepository.deleteByPostId(postId);
+        saveImages(postId, images, operator, now);
+        postTopicRepository.deleteByPostId(postId);
+        linkTopics(postId, content, operator, now);
+        adjustTopicCounts(oldTopicIds, -1);
+        adjustTopicCounts(topicIdsOf(postId), 1);
+        log.info("社区运营帖子编辑（保持已发布）: postId={}, operator={}", postId, operator);
+        return detailView(null, postId, Integer.MAX_VALUE, true).getPost();
     }
 
     /**
@@ -263,6 +416,7 @@ public class CommPostAppService {
      * 运营审核工作台列表（US-019：物理分页，可按状态/时间筛选）
      *
      * @param status    状态（可空）
+     * @param source    内容来源（可空=不限，MKT-COMM-DSN-CR-006）
      * @param keyword   正文关键词（可空）
      * @param startTime 起始时间（可空）
      * @param endTime   结束时间（可空）
@@ -270,13 +424,14 @@ public class CommPostAppService {
      * @param size      页大小
      * @return 帖子分页
      */
-    public CommPageView<CommPostView> reviewList(PostStatus status, String keyword, Instant startTime,
-                                                 Instant endTime, Integer page, Integer size) {
+    public CommPageView<CommPostView> reviewList(PostStatus status, PostSource source, String keyword,
+                                                 Instant startTime, Instant endTime, Integer page, Integer size) {
         int[] paging = CommGuard.requirePage(page, size,
                 properties.getPageSizeDefault(), properties.getPageSizeMax());
         CommGuard.validateTimeRange(startTime, endTime);
         CommPage<CommPost> result = postRepository.search(CommPostQuery.builder()
                 .status(status)
+                .source(source)
                 .keyword(CommGuard.optionalText(keyword, "关键词", 64))
                 .startTime(startTime)
                 .endTime(endTime)

@@ -4,6 +4,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import net.hwyz.iov.cloud.mkt.comm.service.common.enums.PostSource;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.PostStatus;
 
 import java.time.Instant;
@@ -25,6 +26,11 @@ import java.util.Collection;
 public class CommPostQuery {
 
     private PostStatus status;
+
+    /**
+     * 内容来源过滤（USER / OPERATOR，可空=不限；MKT-COMM-DSN-CR-006）
+     */
+    private PostSource source;
 
     private String userId;
 

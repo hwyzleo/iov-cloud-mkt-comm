@@ -159,7 +159,12 @@ public enum CommErrorCode implements ErrorCode {
     /**
      * 群组已解散
      */
-    COMM_GROUP_ALREADY_DISBANDED("104028", "群组已解散");
+    COMM_GROUP_ALREADY_DISBANDED("104028", "群组已解散"),
+
+    /**
+     * 作者账号不存在或账号服务不可用（运营后台发帖 fail-closed，MKT-COMM-DSN-CR-006）
+     */
+    COMM_AUTHOR_NOT_FOUND("104029", "作者账号不存在或暂不可用");
 
     private final String code;
     private final String message;

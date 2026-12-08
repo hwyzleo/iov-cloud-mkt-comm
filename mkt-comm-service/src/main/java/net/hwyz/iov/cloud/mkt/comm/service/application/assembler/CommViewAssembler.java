@@ -76,6 +76,7 @@ public final class CommViewAssembler {
                 .images(images)
                 .topics(post.getTopicNames() == null ? List.of() : post.getTopicNames())
                 .status(post.getStatus() == null ? null : post.getStatus().name())
+                .source(post.getSource() == null ? null : post.getSource().name())
                 .rejectReason(post.getRejectReason())
                 .sensitiveHit(Boolean.TRUE.equals(post.getSensitiveHit()))
                 .repostOfPostId(post.getRepostOfPostId())

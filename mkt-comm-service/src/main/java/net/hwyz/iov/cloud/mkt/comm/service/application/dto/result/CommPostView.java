@@ -44,6 +44,11 @@ public class CommPostView {
 
     private String status;
 
+    /**
+     * 内容来源（USER 用户发布 / OPERATOR 运营发布，MKT-COMM-DSN-CR-006）
+     */
+    private String source;
+
     private String rejectReason;
 
     /**

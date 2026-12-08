@@ -12,6 +12,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.common.enums.GroupMemberStatus;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.GroupStatus;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.GroupType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.NotificationType;
+import net.hwyz.iov.cloud.mkt.comm.service.common.enums.PostSource;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.PostStatus;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.ProfileVisibility;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.ReportHandleResult;
@@ -69,6 +70,7 @@ public final class CommConverter {
         po.setGroupId(domain.getGroupId() == null ? "" : domain.getGroupId());
         po.setGroupPinned(Boolean.TRUE.equals(domain.getGroupPinned()) ? 1 : 0);
         po.setStatus(domain.getStatus() == null ? null : domain.getStatus().name());
+        po.setSource(domain.getSource() == null ? PostSource.USER.name() : domain.getSource().name());
         po.setPreOfflineStatus(domain.getPreOfflineStatus() == null ? null : domain.getPreOfflineStatus().name());
         po.setSensitiveHit(Boolean.TRUE.equals(domain.getSensitiveHit()) ? 1 : 0);
         po.setReviewUser(domain.getReviewUser());
@@ -91,6 +93,7 @@ public final class CommConverter {
                 .groupId(po.getGroupId())
                 .groupPinned(po.getGroupPinned() != null && po.getGroupPinned() == 1)
                 .status(po.getStatus() == null ? null : PostStatus.valueOf(po.getStatus()))
+                .source(po.getSource() == null ? PostSource.USER : PostSource.valueOf(po.getSource()))
                 .preOfflineStatus(po.getPreOfflineStatus() == null ? null : PostStatus.valueOf(po.getPreOfflineStatus()))
                 .sensitiveHit(po.getSensitiveHit() != null && po.getSensitiveHit() == 1)
                 .reviewUser(po.getReviewUser())

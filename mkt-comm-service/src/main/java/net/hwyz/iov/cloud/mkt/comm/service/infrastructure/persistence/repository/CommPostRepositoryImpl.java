@@ -82,6 +82,19 @@ public class CommPostRepositoryImpl implements CommPostRepository {
     }
 
     @Override
+    public int updatePublishedContent(CommPost post, Collection<PostStatus> expectedStatuses) {
+        // MKT-COMM-DSN-CR-006 §18.7：运营编辑保持已发布，不重置审核字段（与作者编辑重新送审区分）
+        UpdateWrapper<CommPostPo> wrapper = new UpdateWrapper<>();
+        wrapper.eq("post_id", post.getPostId())
+                .in("status", expectedStatuses.stream().map(Enum::name).collect(Collectors.toList()))
+                .set("content", post.getContent())
+                .set("sensitive_hit", Boolean.TRUE.equals(post.getSensitiveHit()) ? 1 : 0)
+                .set("modify_by", post.getModifyBy())
+                .set("modify_time", post.getModifyTime());
+        return postMapper.update(null, wrapper);
+    }
+
+    @Override
     public int updateReview(String postId, PostStatus from, PostStatus to, String reviewUser, Instant reviewTime,
                             String reason, String operator, Instant now) {
         UpdateWrapper<CommPostPo> wrapper = new UpdateWrapper<>();
@@ -149,6 +162,10 @@ public class CommPostRepositoryImpl implements CommPostRepository {
         QueryWrapper<CommPostPo> wrapper = new QueryWrapper<>();
         if (query.getStatus() != null) {
             wrapper.eq("status", query.getStatus().name());
+        }
+        if (query.getSource() != null) {
+            // 内容来源筛选（USER / OPERATOR，MKT-COMM-DSN-CR-006）
+            wrapper.eq("source", query.getSource().name());
         }
         if (StringUtils.hasText(query.getUserId())) {
             wrapper.eq("user_id", query.getUserId().trim());

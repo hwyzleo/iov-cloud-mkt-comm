@@ -51,6 +51,18 @@ public interface CommPostRepository {
     int updateContent(CommPost post, Collection<PostStatus> expectedStatuses);
 
     /**
+     * 更新正文（运营后台编辑，保持已发布状态，MKT-COMM-DSN-CR-006 §18.7）
+     * <p>
+     * 与 {@link #updateContent} 的差异：不重置为待审核、不清空审核字段，仅刷新正文与敏感词标记、
+     * 并更新修改人与修改时间；转发引用由调用方保持原值（运营不可变更）。
+     *
+     * @param post             帖子
+     * @param expectedStatuses 允许的当前状态
+     * @return 影响行数
+     */
+    int updatePublishedContent(CommPost post, Collection<PostStatus> expectedStatuses);
+
+    /**
      * 审核（CAS 状态）
      *
      * @param postId     帖子标识

@@ -45,6 +45,9 @@ public class CommPostPo implements Serializable {
     @TableField("status")
     private String status;
 
+    @TableField("source")
+    private String source;
+
     @TableField("pre_offline_status")
     private String preOfflineStatus;
 
