@@ -25,7 +25,8 @@ spring:
           ciamUserService:
             connect-timeout: 500
             read-timeout: 500
-          # MKT-CMS 活动互动目标只读校验（MKT-COMM-DSN-CR-007）：位于写路径前置链路上，
+          # MKT-CMS 活动互动目标只读校验（MKT-COMM-DSN-CR-007 §19.5）：位于写路径前置链路上，
+          # 契约路径 GET /api/service/content/v1/activity-interaction-targets/{activityId}；
           # connect/read 必须 ≤300ms；上游异常由 ActivityInteractionTargetGateway 统一映射为
           # 104017（fail-closed），不开启全局 Feign 降级以保留 MdmCarLineClient 原始 HTTP 语义。
           commCmsActivityTargetClient:
