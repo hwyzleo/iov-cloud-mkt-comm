@@ -8,12 +8,17 @@ import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommTargetCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommFavoriteView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommFollowView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommLikeView;
+import net.hwyz.iov.cloud.mkt.comm.service.common.enums.BizType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.NotificationType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.TargetType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.exception.CommErrorCode;
 import net.hwyz.iov.cloud.mkt.comm.service.common.exception.CommException;
 import net.hwyz.iov.cloud.mkt.comm.service.common.util.CommGuard;
 import net.hwyz.iov.cloud.mkt.comm.service.common.util.CommIdGenerator;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.interaction.InteractionAction;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.interaction.InteractionCounts;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.interaction.InteractionRegistry;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.interaction.InteractionTarget;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommComment;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPost;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPostStat;
@@ -55,6 +60,7 @@ public class CommInteractionAppService {
     private final CommBlockRepository blockRepository;
     private final CommBanPolicy banPolicy;
     private final CommNotificationDispatcher notificationDispatcher;
+    private final InteractionRegistry interactionRegistry;
     private final Clock commClock;
 
     /**
@@ -69,8 +75,8 @@ public class CommInteractionAppService {
         banPolicy.requireCanInteract(userId);
         TargetType targetType = requireTargetType(cmd.getTargetType());
         String targetId = CommGuard.requireText(cmd.getTargetId(), "目标标识", 64);
-        String ownerId = ownerOf(targetType, targetId);
-        if (blockRepository.existsEither(userId, ownerId)) {
+        String ownerId = validateLikeTarget(targetType, targetId, userId);
+        if (ownerId != null && blockRepository.existsEither(userId, ownerId)) {
             throw new CommException(CommErrorCode.COMM_BLOCKED, "存在拉黑关系，不能点赞");
         }
         Instant now = Instant.now(commClock);
@@ -78,7 +84,9 @@ public class CommInteractionAppService {
                 targetId, userId, now);
         if (created) {
             increaseLikeCount(targetType, targetId, 1, userId, now);
-            notificationDispatcher.notify(ownerId, userId, NotificationType.LIKE, targetId, "收到新的点赞");
+            if (ownerId != null && notifyOwnerOnLike(targetType)) {
+                notificationDispatcher.notify(ownerId, userId, NotificationType.LIKE, targetId, "收到新的点赞");
+            }
         }
         return CommLikeView.builder()
                 .liked(true)
@@ -238,18 +246,46 @@ public class CommInteractionAppService {
         return targetType;
     }
 
-    private String ownerOf(TargetType targetType, String targetId) {
-        if (targetType == TargetType.POST) {
-            return requireVisiblePost(targetId).getUserId();
+    /**
+     * 点赞目标写前校验并解析归属人（按目标类型分派；取消点赞不做目标校验，允许清理历史点赞）
+     *
+     * @param targetType 目标类型
+     * @param targetId   目标标识
+     * @param userId     当前用户
+     * @return 归属人（无作者目标返回 null）
+     */
+    private String validateLikeTarget(TargetType targetType, String targetId, String userId) {
+        if (targetType == TargetType.COMMENT) {
+            CommComment comment = commentRepository.findByCommentId(targetId)
+                    .orElseThrow(() -> new CommException(CommErrorCode.COMM_COMMENT_NOT_FOUND,
+                            "评论不存在: " + targetId));
+            if (!comment.getStatus().visible()) {
+                throw new CommException(CommErrorCode.COMM_COMMENT_NOT_FOUND, "评论不可见: " + targetId);
+            }
+            // 评论所属目标的可读性：帖子校验可见性，活动读路径不调用 mkt-cms（MKT-COMM-DSN-CR-007）
+            interactionRegistry.target(bizTypeOf(comment)).requireReadable(comment.getBizId());
+            return comment.getUserId();
         }
-        CommComment comment = commentRepository.findByCommentId(targetId)
-                .orElseThrow(() -> new CommException(CommErrorCode.COMM_COMMENT_NOT_FOUND,
-                        "评论不存在: " + targetId));
-        if (!comment.getStatus().visible()) {
-            throw new CommException(CommErrorCode.COMM_COMMENT_NOT_FOUND, "评论不可见: " + targetId);
+        BizType bizType = BizType.fromTargetType(targetType);
+        InteractionTarget target = interactionRegistry.target(bizType)
+                .validate(targetId, userId, InteractionAction.LIKE);
+        if (!target.isLikeable()) {
+            throw new CommException(CommErrorCode.COMM_TARGET_NOT_INTERACTABLE,
+                    "互动目标未开启点赞: " + targetId);
         }
-        requireVisiblePost(comment.getPostId());
-        return comment.getUserId();
+        return target.getOwnerId();
+    }
+
+    private boolean notifyOwnerOnLike(TargetType targetType) {
+        if (targetType == TargetType.COMMENT) {
+            return true;
+        }
+        return interactionRegistry.notificationPolicy(BizType.fromTargetType(targetType))
+                .notifyOwnerOnLike();
+    }
+
+    private BizType bizTypeOf(CommComment comment) {
+        return comment.getBizType() == null ? BizType.POST : comment.getBizType();
     }
 
     private CommPost requireVisiblePost(String postId) {
@@ -264,22 +300,23 @@ public class CommInteractionAppService {
 
     private void increaseLikeCount(TargetType targetType, String targetId, int delta,
                                    String operator, Instant now) {
-        if (targetType == TargetType.POST) {
-            postStatRepository.increaseLike(targetId, delta, operator, now);
-        } else {
+        if (targetType == TargetType.COMMENT) {
             commentRepository.increaseLikeCount(targetId, delta);
+            return;
         }
+        interactionRegistry.counter(BizType.fromTargetType(targetType))
+                .increaseLike(targetId, delta, operator, now);
     }
 
     private long currentLikeCount(TargetType targetType, String targetId) {
-        if (targetType == TargetType.POST) {
-            Map<String, CommPostStat> stats = postStatRepository.findByPostIds(java.util.List.of(targetId));
-            CommPostStat stat = stats.get(targetId);
-            return stat == null || stat.getLikeCount() == null ? 0L : stat.getLikeCount();
+        if (targetType == TargetType.COMMENT) {
+            return commentRepository.findByCommentId(targetId)
+                    .map(comment -> comment.getLikeCount() == null ? 0L : comment.getLikeCount())
+                    .orElse(0L);
         }
-        return commentRepository.findByCommentId(targetId)
-                .map(comment -> comment.getLikeCount() == null ? 0L : comment.getLikeCount())
-                .orElse(0L);
+        InteractionCounts counts = interactionRegistry.counter(BizType.fromTargetType(targetType))
+                .counts(java.util.List.of(targetId)).get(targetId);
+        return counts == null ? 0L : counts.getLikeCount();
     }
 
     private long favoriteCount(String postId) {

@@ -1,6 +1,9 @@
 package net.hwyz.iov.cloud.mkt.comm.service.application.service;
 
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommReportCmd;
+import net.hwyz.iov.cloud.mkt.comm.service.application.interaction.CommentReportTargetHandler;
+import net.hwyz.iov.cloud.mkt.comm.service.application.interaction.PostReportTargetHandler;
+import net.hwyz.iov.cloud.mkt.comm.service.application.interaction.ReportTargetHandlerRegistry;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.NotificationType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.PostStatus;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.ReportHandleResult;
@@ -11,7 +14,6 @@ import net.hwyz.iov.cloud.mkt.comm.service.common.exception.CommException;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPost;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommReport;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommBlockRepository;
-import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommCommentRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommPostRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommReportRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommBanPolicy;
@@ -57,8 +59,6 @@ class CommReportAppServiceTest {
     @Mock
     private CommPostRepository postRepository;
     @Mock
-    private CommCommentRepository commentRepository;
-    @Mock
     private CommBlockRepository blockRepository;
     @Mock
     private CommBanPolicy banPolicy;
@@ -73,9 +73,12 @@ class CommReportAppServiceTest {
 
     @BeforeEach
     void setUp() {
-        appService = new CommReportAppService(reportRepository, postRepository, commentRepository,
-                blockRepository, banPolicy, notificationDispatcher, postAppService, commentAppService,
-                new CommProperties(), Clock.fixed(NOW, ZoneOffset.UTC));
+        ReportTargetHandlerRegistry handlerRegistry = new ReportTargetHandlerRegistry(
+                java.util.List.of(new PostReportTargetHandler(postRepository, postAppService),
+                        new CommentReportTargetHandler(commentAppService)));
+        appService = new CommReportAppService(reportRepository, blockRepository, banPolicy,
+                notificationDispatcher, handlerRegistry, new CommProperties(),
+                Clock.fixed(NOW, ZoneOffset.UTC));
         when(postRepository.findByPostId("cp_1")).thenReturn(Optional.of(CommPost.builder()
                 .postId("cp_1").userId("u1").status(PostStatus.PUBLISHED).build()));
     }

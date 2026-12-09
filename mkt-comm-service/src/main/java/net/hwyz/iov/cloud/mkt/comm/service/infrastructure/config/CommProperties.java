@@ -4,6 +4,8 @@ import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
 
+import jakarta.annotation.PostConstruct;
+
 /**
  * 社区子域配置（正文上限、九宫格张数与分页参数）。
  *
@@ -63,4 +65,79 @@ public class CommProperties {
      * 群禁言单次最长时长（分钟，默认 30 天）
      */
     private int groupMuteMaxMinutes = 43200;
+
+    /**
+     * 通用互动子域配置（MKT-COMM-DSN-CR-007 §19.7）
+     */
+    private Interaction interaction = new Interaction();
+
+    /**
+     * 互动子域配置（均带默认值，不硬编码在逻辑中）
+     */
+    @Data
+    public static class Interaction {
+
+        /**
+         * 活动评论机审直通开关：false（默认）= 全量人工先审
+         */
+        private boolean activityCommentAutoPass = false;
+
+        /**
+         * 评论批量审核单次上限
+         */
+        private int commentBatchReviewLimit = 100;
+
+        /**
+         * 互动计数批量查询上限（与 mkt-cms 分页上限对齐）
+         */
+        private int countBatchLimit = 200;
+
+        /**
+         * 活动目标校验 Feign connect 超时（ms，上限 300）
+         */
+        private int cmsConnectTimeoutMs = 300;
+
+        /**
+         * 活动目标校验 Feign read 超时（ms，上限 300）
+         */
+        private int cmsReadTimeoutMs = 300;
+
+        /**
+         * 活动目标正向结果缓存 TTL（秒，上限 30；负向结果不缓存）
+         */
+        private int activityTargetCacheTtlSeconds = 10;
+
+        /**
+         * 活动目标缓存容量上限
+         */
+        private int activityTargetCacheMaxSize = 10000;
+    }
+
+    /**
+     * 启动期夹取越界配置（避免误配把写路径拖慢或让「刚下线活动」长时间仍可写）
+     */
+    @PostConstruct
+    public void clampInteraction() {
+        if (interaction.getCmsConnectTimeoutMs() <= 0 || interaction.getCmsConnectTimeoutMs() > 300) {
+            interaction.setCmsConnectTimeoutMs(300);
+        }
+        if (interaction.getCmsReadTimeoutMs() <= 0 || interaction.getCmsReadTimeoutMs() > 300) {
+            interaction.setCmsReadTimeoutMs(300);
+        }
+        if (interaction.getActivityTargetCacheTtlSeconds() < 0) {
+            interaction.setActivityTargetCacheTtlSeconds(0);
+        }
+        if (interaction.getActivityTargetCacheTtlSeconds() > 30) {
+            interaction.setActivityTargetCacheTtlSeconds(30);
+        }
+        if (interaction.getActivityTargetCacheMaxSize() <= 0) {
+            interaction.setActivityTargetCacheMaxSize(10000);
+        }
+        if (interaction.getCommentBatchReviewLimit() <= 0) {
+            interaction.setCommentBatchReviewLimit(100);
+        }
+        if (interaction.getCountBatchLimit() <= 0) {
+            interaction.setCountBatchLimit(200);
+        }
+    }
 }

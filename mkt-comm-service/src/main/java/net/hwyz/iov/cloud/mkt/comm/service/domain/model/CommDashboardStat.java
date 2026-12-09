@@ -34,6 +34,16 @@ public class CommDashboardStat {
 
     private long rejectedCount;
 
+    /**
+     * 活动评论量（区间事件数，MKT-COMM-DSN-CR-007：与帖子评论口径隔离）
+     */
+    private long activityCommentCount;
+
+    /**
+     * 活动点赞量（区间事件数，与帖子/评论点赞口径隔离）
+     */
+    private long activityLikeCount;
+
     private String periodStart;
 
     private String periodEnd;

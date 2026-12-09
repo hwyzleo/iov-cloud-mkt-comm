@@ -1,5 +1,14 @@
 package net.hwyz.iov.cloud.mkt.comm.service.infrastructure.config;
 
+import net.hwyz.iov.cloud.mkt.comm.service.domain.interaction.ActivityCommentReviewPolicy;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.interaction.CommentReviewPolicy;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.interaction.InteractionCounter;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.interaction.InteractionNotificationPolicy;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.interaction.InteractionRegistry;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.interaction.InteractionTargetGateway;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.interaction.OwnerlessInteractionNotificationPolicy;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.interaction.PostCommentReviewPolicy;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.interaction.PostInteractionNotificationPolicy;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommGroupMemberRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommGroupRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommNotificationRepository;
@@ -13,6 +22,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import java.time.Clock;
+import java.util.List;
 
 /**
  * 社区域层对象装配。
@@ -84,5 +94,68 @@ public class CommDomainConfig {
                                            CommGroupMemberRepository memberRepository,
                                            Clock commClock) {
         return new CommGroupPolicy(groupRepository, memberRepository, commClock);
+    }
+
+    /**
+     * 互动策略注册表（MKT-COMM-DSN-CR-007 §19.4）
+     * <p>
+     * 启动期对 {@code BizType} 做完整性断言：任何一类目标缺少网关/计数/审核/通知实现即启动失败，
+     * 避免运行期静默丢弃计数或通知。
+     *
+     * @param targetGateways       目标网关
+     * @param interactionCounters  计数端口
+     * @param reviewPolicies       评论审核策略
+     * @param notificationPolicies 通知策略
+     * @return 注册表
+     */
+    @Bean
+    public InteractionRegistry interactionRegistry(List<InteractionTargetGateway> targetGateways,
+                                                   List<InteractionCounter> interactionCounters,
+                                                   List<CommentReviewPolicy> reviewPolicies,
+                                                   List<InteractionNotificationPolicy> notificationPolicies) {
+        return new InteractionRegistry(targetGateways, interactionCounters,
+                reviewPolicies, notificationPolicies);
+    }
+
+    /**
+     * 帖子评论审核策略（后审，既有口径）
+     *
+     * @return 策略
+     */
+    @Bean
+    public CommentReviewPolicy postCommentReviewPolicy() {
+        return new PostCommentReviewPolicy();
+    }
+
+    /**
+     * 活动评论审核策略（先审后发 + 机审直通开关，MKT-COMM-DSN-CR-007）
+     *
+     * @param properties 社区配置
+     * @return 策略
+     */
+    @Bean
+    public CommentReviewPolicy activityCommentReviewPolicy(CommProperties properties) {
+        return new ActivityCommentReviewPolicy(
+                properties.getInteraction().isActivityCommentAutoPass());
+    }
+
+    /**
+     * 帖子互动通知策略（既有口径）
+     *
+     * @return 策略
+     */
+    @Bean
+    public InteractionNotificationPolicy postInteractionNotificationPolicy() {
+        return new PostInteractionNotificationPolicy();
+    }
+
+    /**
+     * 无作者目标通知策略（活动：仅 REPLY / MENTION）
+     *
+     * @return 策略
+     */
+    @Bean
+    public InteractionNotificationPolicy ownerlessInteractionNotificationPolicy() {
+        return new OwnerlessInteractionNotificationPolicy();
     }
 }

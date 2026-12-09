@@ -51,6 +51,9 @@ class CommExceptionHandlerTest {
         assertStatus(CommErrorCode.COMM_GROUP_PERMISSION_DENIED, HttpStatus.FORBIDDEN);
         assertStatus(CommErrorCode.COMM_GROUP_JOIN_REQUEST_NOT_FOUND, HttpStatus.NOT_FOUND);
         assertStatus(CommErrorCode.COMM_GROUP_ALREADY_DISBANDED, HttpStatus.CONFLICT);
+        // 通用互动错误码（MKT-COMM-DSN-CR-007）
+        assertStatus(CommErrorCode.COMM_TARGET_NOT_FOUND, HttpStatus.NOT_FOUND);
+        assertStatus(CommErrorCode.COMM_TARGET_NOT_INTERACTABLE, HttpStatus.FORBIDDEN);
     }
 
     private void assertStatus(CommErrorCode errorCode, HttpStatus expected) {

@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
+import net.hwyz.iov.cloud.mkt.comm.service.common.enums.BizType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.CommentStatus;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommComment;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommCommentQuery;
@@ -49,14 +50,27 @@ public class CommCommentRepositoryImpl implements CommCommentRepository {
     @Override
     public CommPage<CommComment> search(CommCommentQuery query) {
         QueryWrapper<CommCommentPo> wrapper = new QueryWrapper<>();
-        if (StringUtils.hasText(query.getPostId())) {
-            wrapper.eq("post_id", query.getPostId().trim());
+        String bizId = StringUtils.hasText(query.getBizId()) ? query.getBizId().trim() : null;
+        if (bizId == null && StringUtils.hasText(query.getPostId())) {
+            // 过渡期兼容：postId 等价于 bizType=POST + bizId=postId（MKT-COMM-DSN-CR-007）
+            bizId = query.getPostId().trim();
+            wrapper.eq("biz_type", BizType.POST.name());
+        } else if (bizId != null) {
+            wrapper.eq("biz_type", (query.getBizType() == null ? BizType.POST : query.getBizType()).name());
+        }
+        if (bizId != null) {
+            wrapper.eq("biz_id", bizId);
         }
         if (query.getRootId() != null) {
             wrapper.eq("root_id", query.getRootId());
         }
         if (query.getStatus() != null) {
             wrapper.eq("status", query.getStatus().name());
+        } else if (StringUtils.hasText(query.getIncludePendingForUser())) {
+            // 本人待审可见：保留 status 范围以命中 idx_comment_biz_root，再用 OR 收敛到本人
+            wrapper.in("status", CommentStatus.VISIBLE.name(), CommentStatus.PENDING.name())
+                    .and(nested -> nested.eq("status", CommentStatus.VISIBLE.name())
+                            .or().eq("user_id", query.getIncludePendingForUser().trim()));
         }
         if (StringUtils.hasText(query.getKeyword())) {
             wrapper.like("content", query.getKeyword().trim());

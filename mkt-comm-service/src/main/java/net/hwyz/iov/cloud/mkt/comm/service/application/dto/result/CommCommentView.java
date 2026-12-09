@@ -20,6 +20,19 @@ public class CommCommentView {
 
     private String commentId;
 
+    /**
+     * 互动目标类型（MKT-COMM-DSN-CR-007：POST / ACTIVITY）
+     */
+    private String bizType;
+
+    /**
+     * 互动目标业务标识（与 bizType 共同构成唯一目标身份）
+     */
+    private String bizId;
+
+    /**
+     * 【废弃·保留一版】帖子标识；活动评论为 {@code null}（禁止空串）
+     */
     private String postId;
 
     private String userId;

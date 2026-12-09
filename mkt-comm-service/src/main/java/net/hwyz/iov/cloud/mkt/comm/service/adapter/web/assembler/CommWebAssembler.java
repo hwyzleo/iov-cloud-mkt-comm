@@ -3,6 +3,7 @@ package net.hwyz.iov.cloud.mkt.comm.service.adapter.web.assembler;
 import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommAssetUploadRequest;
 import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommBanRequest;
 import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommBatchReviewRequest;
+import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommCommentBatchReviewRequest;
 import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommCommentCreateRequest;
 import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommFavoriteRequest;
 import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommFollowRequest;
@@ -26,6 +27,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommTopicCreat
 import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommTopicUpdateRequest;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommAssetCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommBanCmd;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommCommentBatchReviewCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommCommentCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommFavoriteCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommFollowCmd;
@@ -41,6 +43,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommSensitiveWord
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommTargetCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommTopicCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.BanType;
+import net.hwyz.iov.cloud.mkt.comm.service.common.enums.BizType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.EnabledStatus;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.FavoriteVisibility;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.GroupJoinMode;
@@ -51,6 +54,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.common.enums.SensitiveLevel;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.TargetType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.TopicStatus;
 import net.hwyz.iov.cloud.mkt.comm.service.common.util.CommGuard;
+import org.springframework.util.StringUtils;
 
 /**
  * 社区 Web 层显式转换（请求 VO → 应用命令）。
@@ -187,10 +191,23 @@ public final class CommWebAssembler {
 
     public static CommCommentCmd toCmd(CommCommentCreateRequest request, String userId) {
         return CommCommentCmd.builder()
+                .bizType(StringUtils.hasText(request.getBizType())
+                        ? CommGuard.parseEnum(request.getBizType(), BizType.class, null, "bizType")
+                        : null)
+                .bizId(request.getBizId())
                 .postId(request.getPostId())
                 .content(request.getContent())
                 .parentId(request.getParentId())
                 .operator(userId)
+                .build();
+    }
+
+    public static CommCommentBatchReviewCmd toCmd(CommCommentBatchReviewRequest request, String operator) {
+        return CommCommentBatchReviewCmd.builder()
+                .commentIds(request.getCommentIds())
+                .approved(request.getApproved())
+                .reason(request.getReason())
+                .operator(operator)
                 .build();
     }
 

@@ -15,5 +15,10 @@ public enum TargetType {
     /**
      * 评论
      */
-    COMMENT
+    COMMENT,
+
+    /**
+     * 活动（MKT-COMM-DSN-CR-007：可点赞；不可作为举报目标）
+     */
+    ACTIVITY
 }

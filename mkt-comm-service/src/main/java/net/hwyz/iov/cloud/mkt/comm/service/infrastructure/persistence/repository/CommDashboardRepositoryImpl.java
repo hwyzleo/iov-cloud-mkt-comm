@@ -39,6 +39,8 @@ public class CommDashboardRepositoryImpl implements CommDashboardRepository {
                 .reportCount(dashboardMapper.countReports(start, end))
                 .approvedCount(dashboardMapper.countApproved(start, end))
                 .rejectedCount(dashboardMapper.countRejected(start, end))
+                .activityCommentCount(dashboardMapper.countActivityComments(start, end))
+                .activityLikeCount(dashboardMapper.countActivityLikes(start, end))
                 .build();
     }
 

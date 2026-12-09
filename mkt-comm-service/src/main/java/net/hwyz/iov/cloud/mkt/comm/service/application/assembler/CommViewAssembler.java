@@ -1,6 +1,7 @@
 package net.hwyz.iov.cloud.mkt.comm.service.application.assembler;
 
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommBanView;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommActivityInteractionView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommCommentView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommGroupMemberView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommGroupView;
@@ -113,6 +114,8 @@ public final class CommViewAssembler {
                                                 CommUserRef author) {
         return CommCommentView.builder()
                 .commentId(comment.getCommentId())
+                .bizType(comment.getBizType() == null ? null : comment.getBizType().name())
+                .bizId(comment.getBizId())
                 .postId(comment.getPostId())
                 .userId(comment.getUserId())
                 .authorName(author == null ? null : displayText(author.getNickname()))
@@ -304,6 +307,10 @@ public final class CommViewAssembler {
                 .approvedCount(stat.getApprovedCount())
                 .rejectedCount(stat.getRejectedCount())
                 .approvalRate(Math.round(rate * 10000D) / 10000D)
+                .activityInteraction(CommActivityInteractionView.builder()
+                        .commentCount(stat.getActivityCommentCount())
+                        .likeCount(stat.getActivityLikeCount())
+                        .build())
                 .trend(trends.stream().map(CommViewAssembler::toTrendView).collect(Collectors.toList()))
                 .build();
     }

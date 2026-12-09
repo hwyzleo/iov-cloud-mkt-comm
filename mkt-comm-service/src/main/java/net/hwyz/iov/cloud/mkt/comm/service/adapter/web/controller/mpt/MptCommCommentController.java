@@ -6,10 +6,13 @@ import net.hwyz.iov.cloud.framework.common.bean.ApiResponse;
 import net.hwyz.iov.cloud.framework.security.annotation.RequiresPermissions;
 import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.assembler.CommWebAssembler;
 import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.support.OperatorResolver;
+import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommCommentBatchReviewRequest;
 import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommReviewRequest;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommBatchReviewView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommCommentView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPageView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommCommentAppService;
+import net.hwyz.iov.cloud.mkt.comm.service.common.enums.BizType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.CommentStatus;
 import net.hwyz.iov.cloud.mkt.comm.service.common.util.CommGuard;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -45,12 +48,31 @@ public class MptCommCommentController {
     @GetMapping("/review/list")
     public ApiResponse<CommPageView<CommCommentView>> reviewList(
             @RequestParam(value = "status", required = false) String status,
+            @RequestParam(value = "bizType", required = false) String bizType,
+            @RequestParam(value = "bizId", required = false) String bizId,
             @RequestParam(value = "keyword", required = false) String keyword,
             @RequestParam(value = "page", required = false) Integer page,
             @RequestParam(value = "size", required = false) Integer size) {
         return ApiResponse.ok(commentAppService.reviewList(
                 CommGuard.parseEnum(status, CommentStatus.class, null, "status"),
-                keyword, page, size));
+                CommGuard.parseEnum(bizType, BizType.class, null, "bizType"),
+                bizId, keyword, page, size));
+    }
+
+    /**
+     * 评论批量审核（MKT-COMM-DSN-CR-007 §19.5.3）
+     * <p>
+     * 逐条独立处理，单条失败计入失败明细并继续，不整体回滚。
+     *
+     * @param request 批量审核请求
+     * @return 批量结果
+     */
+    @RequiresPermissions("mkt:comm:review")
+    @PostMapping("/review/batch")
+    public ApiResponse<CommBatchReviewView> batchReview(
+            @RequestBody @Valid CommCommentBatchReviewRequest request) {
+        return ApiResponse.ok(commentAppService.reviewBatch(
+                CommWebAssembler.toCmd(request, OperatorResolver.currentOperator())));
     }
 
     /**

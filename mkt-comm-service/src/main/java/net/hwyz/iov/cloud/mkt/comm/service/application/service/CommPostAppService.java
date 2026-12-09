@@ -11,6 +11,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommCommentVie
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPageView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPostDetailView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPostView;
+import net.hwyz.iov.cloud.mkt.comm.service.common.enums.BizType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.CommentStatus;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.NotificationType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.PostSource;
@@ -696,7 +697,8 @@ public class CommPostAppService {
             return CommPage.empty(0, properties.getPageSizeDefault());
         }
         return commentRepository.search(CommCommentQuery.builder()
-                .postId(post.getPostId())
+                .bizType(BizType.POST)
+                .bizId(post.getPostId())
                 .rootId("0")
                 .status(CommentStatus.VISIBLE)
                 .page(0)

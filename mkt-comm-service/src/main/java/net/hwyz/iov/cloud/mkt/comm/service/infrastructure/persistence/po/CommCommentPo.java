@@ -27,6 +27,15 @@ public class CommCommentPo implements Serializable {
     @TableField("comment_id")
     private String commentId;
 
+    @TableField("biz_type")
+    private String bizType;
+
+    @TableField("biz_id")
+    private String bizId;
+
+    /**
+     * 【废弃·保留一版】帖子业务标识；活动评论为 null（MKT-COMM-DSN-CR-007）
+     */
     @TableField("post_id")
     private String postId;
 

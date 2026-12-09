@@ -4,6 +4,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import net.hwyz.iov.cloud.mkt.comm.service.common.enums.BizType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.CommentStatus;
 
 import java.time.Instant;
@@ -23,6 +24,20 @@ public class CommComment {
 
     private String commentId;
 
+    /**
+     * 互动目标类型（MKT-COMM-DSN-CR-007：与 bizId 共同构成唯一目标身份）
+     */
+    @Builder.Default
+    private BizType bizType = BizType.POST;
+
+    /**
+     * 互动目标业务标识（帖子 / 活动）
+     */
+    private String bizId;
+
+    /**
+     * 【废弃·保留一版】帖子业务标识；活动评论为 {@code null}，权威字段为 {@code bizType + bizId}
+     */
     private String postId;
 
     private String userId;
@@ -70,6 +85,17 @@ public class CommComment {
      */
     public boolean rootComment() {
         return rootId == null || "0".equals(rootId);
+    }
+
+    /**
+     * 归一化互动目标：{@code bizType} 缺省 POST；{@code bizId} 缺省取 {@code postId}（兼容旧调用）
+     *
+     * @return 归一化后的评论
+     */
+    public CommComment normalizeTarget() {
+        BizType type = bizType == null ? BizType.POST : bizType;
+        String target = bizId == null || bizId.isBlank() ? postId : bizId;
+        return toBuilder().bizType(type).bizId(target == null ? null : target).build();
     }
 
     /**

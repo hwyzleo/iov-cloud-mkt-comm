@@ -8,6 +8,8 @@ import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.assembler.CommWebAssemble
 import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommCommentCreateRequest;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommCommentView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPageView;
+import net.hwyz.iov.cloud.mkt.comm.service.common.enums.BizType;
+import net.hwyz.iov.cloud.mkt.comm.service.common.util.CommGuard;
 import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommCommentAppService;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -52,6 +54,29 @@ public class MobileCommCommentController {
     public ApiResponse<Void> delete(@PathVariable("commentId") String commentId) {
         commentAppService.delete(SecurityContextHolder.getUserId(), commentId);
         return ApiResponse.ok();
+    }
+
+    /**
+     * 按互动目标查询一级评论（物理分页，MKT-COMM-DSN-CR-007 §19.5.2）
+     * <p>
+     * 读路径不调用 mkt-cms；本人可见自己的待审评论（status=PENDING）。
+     *
+     * @param bizType 目标类型（缺省 POST）
+     * @param bizId   目标标识
+     * @param page    页码（从 0 开始）
+     * @param size    页大小
+     * @return 评论分页
+     */
+    @GetMapping("/list")
+    public ApiResponse<CommPageView<CommCommentView>> list(
+            @RequestParam(value = "bizType", required = false) String bizType,
+            @RequestParam("bizId") String bizId,
+            @RequestParam(value = "page", required = false) Integer page,
+            @RequestParam(value = "size", required = false) Integer size) {
+        return ApiResponse.ok(commentAppService.listByTarget(
+                SecurityContextHolder.getUserId(),
+                CommGuard.parseEnum(bizType, BizType.class, BizType.POST, "bizType"),
+                bizId, page, size));
     }
 
     /**

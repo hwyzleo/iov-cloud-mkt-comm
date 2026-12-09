@@ -48,7 +48,8 @@ public interface CommDashboardMapper {
      * @param end   结束时间
      * @return 数量
      */
-    @Select("SELECT COUNT(*) FROM comm_like WHERE create_time >= #{start} AND create_time <= #{end}")
+    @Select("SELECT COUNT(*) FROM comm_like WHERE target_type <> 'ACTIVITY'"
+            + " AND create_time >= #{start} AND create_time <= #{end}")
     long countLikes(@Param("start") Instant start, @Param("end") Instant end);
 
     /**
@@ -58,8 +59,31 @@ public interface CommDashboardMapper {
      * @param end   结束时间
      * @return 数量
      */
-    @Select("SELECT COUNT(*) FROM comm_comment WHERE create_time >= #{start} AND create_time <= #{end}")
+    @Select("SELECT COUNT(*) FROM comm_comment WHERE biz_type = 'POST'"
+            + " AND create_time >= #{start} AND create_time <= #{end}")
     long countComments(@Param("start") Instant start, @Param("end") Instant end);
+
+    /**
+     * 活动评论量（与帖子评论口径隔离，MKT-COMM-DSN-CR-007）
+     *
+     * @param start 开始时间
+     * @param end   结束时间
+     * @return 数量
+     */
+    @Select("SELECT COUNT(*) FROM comm_comment WHERE biz_type = 'ACTIVITY'"
+            + " AND create_time >= #{start} AND create_time <= #{end}")
+    long countActivityComments(@Param("start") Instant start, @Param("end") Instant end);
+
+    /**
+     * 活动点赞量（与帖子/评论点赞口径隔离，MKT-COMM-DSN-CR-007）
+     *
+     * @param start 开始时间
+     * @param end   结束时间
+     * @return 数量
+     */
+    @Select("SELECT COUNT(*) FROM comm_like WHERE target_type = 'ACTIVITY'"
+            + " AND create_time >= #{start} AND create_time <= #{end}")
+    long countActivityLikes(@Param("start") Instant start, @Param("end") Instant end);
 
     /**
      * 收藏量
@@ -138,7 +162,8 @@ public interface CommDashboardMapper {
      * @return 周期计数
      */
     @Select("SELECT DATE_FORMAT(create_time, #{format}) AS period, COUNT(*) AS total FROM comm_like"
-            + " WHERE create_time >= #{start} AND create_time <= #{end}"
+            + " WHERE target_type <> 'ACTIVITY'"
+            + " AND create_time >= #{start} AND create_time <= #{end}"
             + " GROUP BY period ORDER BY period")
     List<CommPeriodCountPo> countLikesByPeriod(@Param("format") String format,
                                                @Param("start") Instant start,
@@ -153,7 +178,8 @@ public interface CommDashboardMapper {
      * @return 周期计数
      */
     @Select("SELECT DATE_FORMAT(create_time, #{format}) AS period, COUNT(*) AS total FROM comm_comment"
-            + " WHERE create_time >= #{start} AND create_time <= #{end}"
+            + " WHERE biz_type = 'POST'"
+            + " AND create_time >= #{start} AND create_time <= #{end}"
             + " GROUP BY period ORDER BY period")
     List<CommPeriodCountPo> countCommentsByPeriod(@Param("format") String format,
                                                   @Param("start") Instant start,

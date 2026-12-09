@@ -116,7 +116,8 @@ public class CommExceptionHandler {
                 || CommErrorCode.COMM_GROUP_JOIN_NOT_ALLOWED.getCode().equals(code)
                 || CommErrorCode.COMM_GROUP_BANNED.getCode().equals(code)
                 || CommErrorCode.COMM_GROUP_MEMBER_MUTED.getCode().equals(code)
-                || CommErrorCode.COMM_GROUP_PERMISSION_DENIED.getCode().equals(code)) {
+                || CommErrorCode.COMM_GROUP_PERMISSION_DENIED.getCode().equals(code)
+                || CommErrorCode.COMM_TARGET_NOT_INTERACTABLE.getCode().equals(code)) {
             return HttpStatus.FORBIDDEN;
         }
         if (CommErrorCode.COMM_POST_NOT_FOUND.getCode().equals(code)
@@ -125,7 +126,8 @@ public class CommExceptionHandler {
                 || CommErrorCode.COMM_REPORT_NOT_FOUND.getCode().equals(code)
                 || CommErrorCode.COMM_GROUP_NOT_FOUND.getCode().equals(code)
                 || CommErrorCode.COMM_GROUP_JOIN_REQUEST_NOT_FOUND.getCode().equals(code)
-                || CommErrorCode.COMM_AUTHOR_NOT_FOUND.getCode().equals(code)) {
+                || CommErrorCode.COMM_AUTHOR_NOT_FOUND.getCode().equals(code)
+                || CommErrorCode.COMM_TARGET_NOT_FOUND.getCode().equals(code)) {
             return HttpStatus.NOT_FOUND;
         }
         if (CommErrorCode.COMM_DUPLICATE_OPERATION.getCode().equals(code)

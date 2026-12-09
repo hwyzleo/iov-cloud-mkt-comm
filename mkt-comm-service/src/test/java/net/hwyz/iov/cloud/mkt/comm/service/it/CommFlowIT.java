@@ -21,6 +21,8 @@ import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommReviewCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommTargetCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommCursorView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommCommentView;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommLikeView;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommDashboardView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommDiscoverFeedItemView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommGroupView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPageView;
@@ -41,6 +43,8 @@ import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommUserBanAppSer
 import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommProfileAppService;
 import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommReportAppService;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.BanType;
+import net.hwyz.iov.cloud.mkt.comm.service.common.enums.BizType;
+import net.hwyz.iov.cloud.mkt.comm.service.common.enums.CommentStatus;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.EnabledStatus;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.FavoriteVisibility;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.GroupJoinMode;
@@ -55,6 +59,9 @@ import net.hwyz.iov.cloud.mkt.comm.service.common.enums.SensitiveLevel;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.TargetType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.exception.CommErrorCode;
 import net.hwyz.iov.cloud.mkt.comm.service.common.exception.CommException;
+import net.hwyz.iov.cloud.mkt.comm.service.infrastructure.external.ActivityTargetCache;
+import net.hwyz.iov.cloud.mkt.comm.service.infrastructure.external.CmsActivityTargetClient;
+import net.hwyz.iov.cloud.mkt.comm.service.infrastructure.external.CmsActivityTargetResponse;
 import net.hwyz.iov.cloud.mkt.comm.service.infrastructure.external.MdmCarLineClient;
 import net.hwyz.iov.cloud.sec.ciam.api.service.CiamUserService;
 import net.hwyz.iov.cloud.sec.ciam.api.vo.UserBasicInfo;
@@ -80,6 +87,10 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.ArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.HashSet;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -92,8 +103,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -191,8 +204,17 @@ class CommFlowIT {
     @MockBean
     private CiamUserService ciamUserService;
 
+    /** mkt-cms 活动互动目标只读接口（MKT-COMM-DSN-CR-007）：以 mock 替代，联调由 CMS CR-008 上线后执行 */
+    @MockBean
+    private CmsActivityTargetClient cmsActivityTargetClient;
+
+    @Autowired
+    private ActivityTargetCache activityTargetCache;
+
     @BeforeEach
     void cleanUp() {
+        activityTargetCache.clear();
+        jdbcTemplate.update("DELETE FROM comm_interaction_stat");
         jdbcTemplate.update("DELETE FROM comm_group_join_request");
         jdbcTemplate.update("DELETE FROM comm_group_member");
         jdbcTemplate.update("DELETE FROM comm_group");
@@ -1036,5 +1058,268 @@ class CommFlowIT {
     @Import({MyBatisPlusConfig.class, MyBatisMetaObjectHandler.class})
     @MapperScan("net.hwyz.iov.cloud.mkt.comm.service.infrastructure.persistence.mapper")
     static class TestApplication {
+    }
+
+    private CmsActivityTargetResponse activityTarget(boolean exists, boolean interactable,
+                                                     boolean commentable, boolean likeable) {
+        return CmsActivityTargetResponse.builder()
+                .activityId("ca_it_1").exists(exists).interactable(interactable)
+                .commentable(commentable).likeable(likeable).build();
+    }
+
+    private long statCount(String sql, Object... args) {
+        Long value = jdbcTemplate.queryForObject(sql, Long.class, args);
+        return value == null ? 0L : value;
+    }
+
+    @Test
+    @DisplayName("AT-023：活动评论先审后发——待审不计数、本人可见他人不可见、通过后计数 +1")
+    void 活动评论先审后发() {
+        when(cmsActivityTargetClient.getTarget("ca_it_1")).thenReturn(activityTarget(true, true, true, true));
+        CommCommentView created = commentAppService.create(CommCommentCmd.builder()
+                .bizType(BizType.ACTIVITY).bizId("ca_it_1").content("活动很棒").operator("u_act_1").build());
+        assertEquals(CommentStatus.PENDING.name(), created.getStatus());
+        assertNull(created.getPostId());
+        assertEquals("ACTIVITY", created.getBizType());
+        assertEquals(0L, statCount("SELECT COUNT(*) FROM comm_interaction_stat"));
+        assertEquals(1L, commentAppService.listByTarget("u_act_1", BizType.ACTIVITY, "ca_it_1", 0, 10).getTotal());
+        assertEquals(0L, commentAppService.listByTarget("u_act_2", BizType.ACTIVITY, "ca_it_1", 0, 10).getTotal());
+
+        commentAppService.review(CommReviewCmd.builder()
+                .targetId(created.getCommentId()).approved(true).operator(OPERATOR).build());
+        assertEquals(1L, statCount("SELECT comment_count FROM comm_interaction_stat WHERE biz_id = ?", "ca_it_1"));
+        assertEquals(1L, commentAppService.listByTarget("u_act_2", BizType.ACTIVITY, "ca_it_1", 0, 10).getTotal());
+        // 计数隔离：不得写入帖子统计
+        assertEquals(0L, statCount("SELECT COUNT(*) FROM comm_post_stat"));
+
+        CommCommentView rejected = commentAppService.create(CommCommentCmd.builder()
+                .bizType(BizType.ACTIVITY).bizId("ca_it_1").content("第二条").operator("u_act_1").build());
+        commentAppService.review(CommReviewCmd.builder()
+                .targetId(rejected.getCommentId()).approved(false).operator(OPERATOR).build());
+        assertEquals(1L, statCount("SELECT comment_count FROM comm_interaction_stat WHERE biz_id = ?", "ca_it_1"));
+    }
+
+    @Test
+    @DisplayName("AT-024：敏感词矩阵——无命中待审、转人工待审、拦截级拒绝不落库")
+    void 活动评论敏感词矩阵() {
+        when(cmsActivityTargetClient.getTarget("ca_it_1")).thenReturn(activityTarget(true, true, true, true));
+        sensitiveWordAppService.create(CommSensitiveWordCmd.builder()
+                .word("活动敏感").level(SensitiveLevel.MANUAL).category("默认").operator(OPERATOR).build());
+        sensitiveWordAppService.create(CommSensitiveWordCmd.builder()
+                .word("活动违规").level(SensitiveLevel.BLOCK).category("默认").operator(OPERATOR).build());
+
+        CommCommentView manual = commentAppService.create(CommCommentCmd.builder()
+                .bizType(BizType.ACTIVITY).bizId("ca_it_1").content("含活动敏感词").operator("u_act_1").build());
+        assertEquals(CommentStatus.PENDING.name(), manual.getStatus());
+
+        CommException blocked = assertThrows(CommException.class, () -> commentAppService.create(
+                CommCommentCmd.builder().bizType(BizType.ACTIVITY).bizId("ca_it_1")
+                        .content("含活动违规词").operator("u_act_1").build()));
+        assertEquals(CommErrorCode.COMM_SENSITIVE_HIT.getCode(), blocked.getErrorCode().getCode());
+        assertEquals(1L, statCount("SELECT COUNT(*) FROM comm_comment"));
+    }
+
+    @Test
+    @DisplayName("AT-025：计数隔离——活动互动不进帖子统计、热榜/信息流不变、看板单列")
+    void 活动互动计数隔离() {
+        when(cmsActivityTargetClient.getTarget("ca_it_1")).thenReturn(activityTarget(true, true, true, true));
+        CommPostView post = postAppService.create(CommPostCmd.builder()
+                .content("帖子内容").operator("u_act_1").build());
+        postAppService.review(CommReviewCmd.builder()
+                .targetId(post.getPostId()).approved(true).operator(OPERATOR).build());
+        // 确保帖子统计行存在（帖子统计仅在首次互动时 ensure），再写入一条帖子评论作为对照
+        interactionAppService.favorite(CommFavoriteCmd.builder()
+                .postId(post.getPostId()).operator("u_act_1").build());
+        interactionAppService.unfavorite("u_act_1", post.getPostId());
+        commentAppService.create(CommCommentCmd.builder()
+                .postId(post.getPostId()).content("帖子评论").operator("u_act_2").build());
+
+        interactionAppService.like(CommTargetCmd.builder()
+                .targetType(TargetType.ACTIVITY).targetId("ca_it_1").operator("u_act_1").build());
+        interactionAppService.like(CommTargetCmd.builder()
+                .targetType(TargetType.ACTIVITY).targetId("ca_it_1").operator("u_act_2").build());
+        CommCommentView activityComment = commentAppService.create(CommCommentCmd.builder()
+                .bizType(BizType.ACTIVITY).bizId("ca_it_1").content("活动评论").operator("u_act_2").build());
+        commentAppService.review(CommReviewCmd.builder()
+                .targetId(activityComment.getCommentId()).approved(true).operator(OPERATOR).build());
+
+        assertEquals(2L, statCount("SELECT like_count FROM comm_interaction_stat WHERE biz_id = ?", "ca_it_1"));
+        assertEquals(1L, statCount("SELECT comment_count FROM comm_interaction_stat WHERE biz_id = ?", "ca_it_1"));
+        // 帖子统计仅含帖子自身互动：点赞数为 0（活动点赞 2 次全部落在活动统计）
+        assertEquals(0L, statCount("SELECT like_count FROM comm_post_stat WHERE post_id = ?", post.getPostId()));
+        assertEquals(1L, statCount("SELECT comment_count FROM comm_post_stat WHERE post_id = ?", post.getPostId()));
+
+        // 热榜/信息流只统计帖子：活动目标不在帖子流中
+        List<String> hotIds = discoverAppService.feed("hot", null, 20).getItems().stream()
+                .map(item -> item.getPost().getPostId()).collect(Collectors.toList());
+        assertTrue(hotIds.contains(post.getPostId()));
+        assertFalse(hotIds.contains("ca_it_1"));
+
+        CommDashboardView dashboard = dashboardAppService.dashboard("DAY", 30);
+        assertEquals(1L, dashboard.getCommentCount());
+        assertEquals(1L, dashboard.getActivityInteraction().getCommentCount());
+        assertEquals(2L, dashboard.getActivityInteraction().getLikeCount());
+        assertNotNull(dashboard.getLikeCount());
+    }
+
+    @Test
+    @DisplayName("AT-026：同用户并发点赞活动仅一条关系、计数为 1")
+    void 活动点赞并发幂等() throws Exception {
+        when(cmsActivityTargetClient.getTarget("ca_it_1")).thenReturn(activityTarget(true, true, true, true));
+        int threads = 8;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        CountDownLatch ready = new CountDownLatch(threads);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<?>> futures = new ArrayList<>();
+        for (int index = 0; index < threads; index++) {
+            futures.add(pool.submit(() -> {
+                ready.countDown();
+                start.await();
+                interactionAppService.like(CommTargetCmd.builder()
+                        .targetType(TargetType.ACTIVITY).targetId("ca_it_1").operator("u_act_1").build());
+                return null;
+            }));
+        }
+        ready.await();
+        start.countDown();
+        for (Future<?> future : futures) {
+            future.get();
+        }
+        pool.shutdown();
+        assertEquals(1L, statCount("SELECT COUNT(*) FROM comm_like WHERE target_id = ?", "ca_it_1"));
+        assertEquals(1L, statCount("SELECT like_count FROM comm_interaction_stat WHERE biz_id = ?", "ca_it_1"));
+        CommLikeView unlike = interactionAppService.unlike("u_act_1", TargetType.ACTIVITY, "ca_it_1");
+        assertFalse(unlike.isLiked());
+        assertEquals(0L, statCount("SELECT like_count FROM comm_interaction_stat WHERE biz_id = ?", "ca_it_1"));
+        interactionAppService.unlike("u_act_1", TargetType.ACTIVITY, "ca_it_1");
+        assertEquals(0L, statCount("SELECT like_count FROM comm_interaction_stat WHERE biz_id = ?", "ca_it_1"));
+    }
+
+    @Test
+    @DisplayName("AT-027：降级 fail-closed——不存在/不可互动/上游异常均拒绝且零落库")
+    void 活动目标降级() {
+        when(cmsActivityTargetClient.getTarget("ca_it_1"))
+                .thenReturn(activityTarget(false, false, false, false));
+        assertEquals(CommErrorCode.COMM_TARGET_NOT_FOUND.getCode(),
+                assertThrows(CommException.class, () -> interactionAppService.like(CommTargetCmd.builder()
+                        .targetType(TargetType.ACTIVITY).targetId("ca_it_1").operator("u_act_1").build()))
+                        .getErrorCode().getCode());
+
+        activityTargetCache.clear();
+        when(cmsActivityTargetClient.getTarget("ca_it_1"))
+                .thenReturn(activityTarget(true, false, true, true));
+        assertEquals(CommErrorCode.COMM_TARGET_NOT_INTERACTABLE.getCode(),
+                assertThrows(CommException.class, () -> commentAppService.create(CommCommentCmd.builder()
+                        .bizType(BizType.ACTIVITY).bizId("ca_it_1").content("评论").operator("u_act_1").build()))
+                        .getErrorCode().getCode());
+
+        activityTargetCache.clear();
+        when(cmsActivityTargetClient.getTarget("ca_it_1")).thenThrow(new IllegalStateException("timeout"));
+        assertEquals(CommErrorCode.COMM_TEMPORARILY_UNAVAILABLE.getCode(),
+                assertThrows(CommException.class, () -> interactionAppService.like(CommTargetCmd.builder()
+                        .targetType(TargetType.ACTIVITY).targetId("ca_it_1").operator("u_act_1").build()))
+                        .getErrorCode().getCode());
+
+        assertEquals(0L, statCount("SELECT COUNT(*) FROM comm_comment"));
+        assertEquals(0L, statCount("SELECT COUNT(*) FROM comm_like"));
+        assertEquals(0L, statCount("SELECT COUNT(*) FROM comm_interaction_stat"));
+    }
+
+    @Test
+    @DisplayName("AT-028：举报边界——活动本体不可举报，活动评论可举报并下架且只回减活动计数")
+    void 活动评论举报边界() {
+        when(cmsActivityTargetClient.getTarget("ca_it_1")).thenReturn(activityTarget(true, true, true, true));
+        assertEquals(CommErrorCode.COMM_INVALID_ARGUMENT.getCode(),
+                assertThrows(CommException.class, () -> reportAppService.report(CommReportCmd.builder()
+                        .targetType(TargetType.ACTIVITY).targetId("ca_it_1").reason("违规")
+                        .operator("u_act_2").build())).getErrorCode().getCode());
+        assertEquals(0L, statCount("SELECT COUNT(*) FROM comm_report"));
+
+        CommCommentView comment = commentAppService.create(CommCommentCmd.builder()
+                .bizType(BizType.ACTIVITY).bizId("ca_it_1").content("被举报评论").operator("u_act_1").build());
+        commentAppService.review(CommReviewCmd.builder()
+                .targetId(comment.getCommentId()).approved(true).operator(OPERATOR).build());
+        assertEquals(1L, statCount("SELECT comment_count FROM comm_interaction_stat WHERE biz_id = ?", "ca_it_1"));
+
+        reportAppService.report(CommReportCmd.builder()
+                .targetType(TargetType.COMMENT).targetId(comment.getCommentId())
+                .reason("违规").operator("u_act_2").build());
+        String reportId = jdbcTemplate.queryForObject(
+                "SELECT report_id FROM comm_report WHERE target_id = ?", String.class, comment.getCommentId());
+        reportAppService.handle(CommReportCmd.builder().reportId(reportId)
+                .handleResult(ReportHandleResult.OFFLINE).operator(OPERATOR).build());
+        assertEquals(0L, statCount("SELECT comment_count FROM comm_interaction_stat WHERE biz_id = ?", "ca_it_1"));
+        assertEquals(0L, statCount("SELECT COUNT(*) FROM comm_post_stat"));
+        assertEquals("HIDDEN", jdbcTemplate.queryForObject(
+                "SELECT status FROM comm_comment WHERE comment_id = ?", String.class, comment.getCommentId()));
+    }
+
+    @Test
+    @DisplayName("AT-029：活动下线后历史评论只读，写路径拒绝且读路径不调用 mkt-cms")
+    void 活动下线只读() {
+        when(cmsActivityTargetClient.getTarget("ca_it_1")).thenReturn(activityTarget(true, true, true, true));
+        CommCommentView comment = commentAppService.create(CommCommentCmd.builder()
+                .bizType(BizType.ACTIVITY).bizId("ca_it_1").content("历史评论").operator("u_act_1").build());
+        commentAppService.review(CommReviewCmd.builder()
+                .targetId(comment.getCommentId()).approved(true).operator(OPERATOR).build());
+
+        activityTargetCache.clear();
+        when(cmsActivityTargetClient.getTarget("ca_it_1"))
+                .thenReturn(activityTarget(true, false, false, false));
+        org.mockito.Mockito.clearInvocations(cmsActivityTargetClient);
+
+        assertEquals(1L, commentAppService.listByTarget("u_act_2", BizType.ACTIVITY, "ca_it_1", 0, 10).getTotal());
+        assertEquals(0L, commentAppService.replies("u_act_2", comment.getCommentId(), 0, 10).getTotal());
+        assertEquals(1L, statCount("SELECT comment_count FROM comm_interaction_stat WHERE biz_id = ?", "ca_it_1"));
+        verify(cmsActivityTargetClient, never()).getTarget(anyString());
+
+        assertEquals(CommErrorCode.COMM_TARGET_NOT_INTERACTABLE.getCode(),
+                assertThrows(CommException.class, () -> commentAppService.create(CommCommentCmd.builder()
+                        .bizType(BizType.ACTIVITY).bizId("ca_it_1").content("新评论").operator("u_act_2").build()))
+                        .getErrorCode().getCode());
+        assertEquals(CommErrorCode.COMM_TARGET_NOT_INTERACTABLE.getCode(),
+                assertThrows(CommException.class, () -> interactionAppService.like(CommTargetCmd.builder()
+                        .targetType(TargetType.ACTIVITY).targetId("ca_it_1").operator("u_act_2").build()))
+                        .getErrorCode().getCode());
+    }
+
+    @Test
+    @DisplayName("AT-030：V1.3.0 迁移——列/索引/统计表落地，回填与幂等约束正确")
+    void 迁移结构核对() {
+        assertEquals(2L, statCount("SELECT COUNT(*) FROM information_schema.columns"
+                + " WHERE table_schema = DATABASE() AND table_name = 'comm_comment'"
+                + " AND column_name IN ('biz_type','biz_id')"));
+        assertEquals("YES", jdbcTemplate.queryForObject("SELECT is_nullable FROM information_schema.columns"
+                + " WHERE table_schema = DATABASE() AND table_name = 'comm_comment' AND column_name = 'post_id'",
+                String.class));
+        assertEquals(2L, statCount("SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics"
+                + " WHERE table_schema = DATABASE() AND table_name = 'comm_comment'"
+                + " AND index_name IN ('idx_comment_biz_root','idx_comment_biz_status_time')"));
+        assertNotNull(jdbcTemplate.queryForObject("SELECT description FROM flyway_schema_history"
+                + " WHERE version = '1.3.0'", String.class));
+        assertEquals(1L, statCount("SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics"
+                + " WHERE table_schema = DATABASE() AND table_name = 'comm_interaction_stat'"
+                + " AND index_name = 'uk_interaction_stat_target'"));
+
+        CommPostView post = postAppService.create(CommPostCmd.builder()
+                .content("迁移核对").operator("u_act_1").build());
+        postAppService.review(CommReviewCmd.builder()
+                .targetId(post.getPostId()).approved(true).operator(OPERATOR).build());
+        CommCommentView comment = commentAppService.create(CommCommentCmd.builder()
+                .postId(post.getPostId()).content("帖子评论").operator("u_act_2").build());
+        assertEquals("POST", jdbcTemplate.queryForObject(
+                "SELECT biz_type FROM comm_comment WHERE comment_id = ?", String.class, comment.getCommentId()));
+        assertEquals(post.getPostId(), jdbcTemplate.queryForObject(
+                "SELECT biz_id FROM comm_comment WHERE comment_id = ?", String.class, comment.getCommentId()));
+        assertEquals(post.getPostId(), jdbcTemplate.queryForObject(
+                "SELECT post_id FROM comm_comment WHERE comment_id = ?", String.class, comment.getCommentId()));
+
+        // 索引可命中（FORCE INDEX 验证索引定义可用）
+        List<java.util.Map<String, Object>> plans = jdbcTemplate.queryForList(
+                "EXPLAIN SELECT comment_id FROM comm_comment FORCE INDEX (idx_comment_biz_root)"
+                        + " WHERE biz_type = 'POST' AND biz_id = ? AND root_id = '0'"
+                        + " AND status = 'VISIBLE' ORDER BY create_time DESC", post.getPostId());
+        assertFalse(plans.isEmpty());
+        assertEquals("idx_comment_biz_root", plans.get(0).get("key"));
     }
 }

@@ -164,7 +164,17 @@ public enum CommErrorCode implements ErrorCode {
     /**
      * 作者账号不存在或账号服务不可用（运营后台发帖 fail-closed，MKT-COMM-DSN-CR-006）
      */
-    COMM_AUTHOR_NOT_FOUND("104029", "作者账号不存在或暂不可用");
+    COMM_AUTHOR_NOT_FOUND("104029", "作者账号不存在或暂不可用"),
+
+    /**
+     * 互动目标不存在（MKT-COMM-DSN-CR-007：活动目标校验）
+     */
+    COMM_TARGET_NOT_FOUND("104030", "互动目标不存在"),
+
+    /**
+     * 互动目标当前不可互动（已下线/未开始/已结束/评论或点赞开关关闭）
+     */
+    COMM_TARGET_NOT_INTERACTABLE("104031", "互动目标当前不可互动");
 
     private final String code;
     private final String message;

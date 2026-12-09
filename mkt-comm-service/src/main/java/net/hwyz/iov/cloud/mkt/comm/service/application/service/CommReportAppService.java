@@ -3,6 +3,7 @@ package net.hwyz.iov.cloud.mkt.comm.service.application.service;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.hwyz.iov.cloud.mkt.comm.service.application.assembler.CommViewAssembler;
+import net.hwyz.iov.cloud.mkt.comm.service.application.interaction.ReportTargetHandlerRegistry;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommReportCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPageView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommReportView;
@@ -15,12 +16,9 @@ import net.hwyz.iov.cloud.mkt.comm.service.common.exception.CommException;
 import net.hwyz.iov.cloud.mkt.comm.service.common.util.CommGuard;
 import net.hwyz.iov.cloud.mkt.comm.service.common.util.CommIdGenerator;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPage;
-import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPost;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommReport;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommReportQuery;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommBlockRepository;
-import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommCommentRepository;
-import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommPostRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommReportRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommBanPolicy;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommNotificationDispatcher;
@@ -45,13 +43,10 @@ import java.util.stream.Collectors;
 public class CommReportAppService {
 
     private final CommReportRepository reportRepository;
-    private final CommPostRepository postRepository;
-    private final CommCommentRepository commentRepository;
     private final CommBlockRepository blockRepository;
     private final CommBanPolicy banPolicy;
     private final CommNotificationDispatcher notificationDispatcher;
-    private final CommPostAppService postAppService;
-    private final CommCommentAppService commentAppService;
+    private final ReportTargetHandlerRegistry reportTargetHandlerRegistry;
     private final CommProperties properties;
     private final Clock commClock;
 
@@ -66,6 +61,11 @@ public class CommReportAppService {
         banPolicy.requireCanInteract(userId);
         if (cmd.getTargetType() == null) {
             throw new CommException(CommErrorCode.COMM_INVALID_ARGUMENT, "举报目标类型不能为空");
+        }
+        if (!reportTargetHandlerRegistry.supports(cmd.getTargetType())) {
+            // 活动本体归 mkt-cms，comm 无权处置（MKT-COMM-DSN-CR-007 §19.5.3）
+            throw new CommException(CommErrorCode.COMM_INVALID_ARGUMENT,
+                    "举报目标类型不支持: " + cmd.getTargetType());
         }
         String targetId = CommGuard.requireText(cmd.getTargetId(), "举报目标标识", 64);
         String reason = CommGuard.requireText(cmd.getReason(), "举报原因", 255);
@@ -140,11 +140,8 @@ public class CommReportAppService {
 
     private void offlineTarget(CommReport report, String operator) {
         try {
-            if (report.getTargetType() == TargetType.POST) {
-                postAppService.offline(report.getTargetId(), operator);
-            } else {
-                commentAppService.offline(report.getTargetId(), operator);
-            }
+            reportTargetHandlerRegistry.require(report.getTargetType())
+                    .offline(report.getTargetId(), operator);
         } catch (CommException exception) {
             log.warn("社区举报处理下架内容跳过: reportId={}, targetId={}, code={}",
                     report.getReportId(), report.getTargetId(), exception.getErrorCode().getCode());
@@ -152,15 +149,6 @@ public class CommReportAppService {
     }
 
     private String ownerOf(TargetType targetType, String targetId) {
-        if (targetType == TargetType.POST) {
-            CommPost post = postRepository.findByPostId(targetId)
-                    .orElseThrow(() -> new CommException(CommErrorCode.COMM_POST_NOT_FOUND,
-                            "帖子不存在: " + targetId));
-            if (!post.getStatus().visible()) {
-                throw new CommException(CommErrorCode.COMM_POST_NOT_FOUND, "帖子不可见: " + targetId);
-            }
-            return post.getUserId();
-        }
-        return commentAppService.requireComment(targetId).getUserId();
+        return reportTargetHandlerRegistry.require(targetType).ownerOf(targetId);
     }
 }

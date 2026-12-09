@@ -11,12 +11,16 @@ import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommLikeReques
 import net.hwyz.iov.cloud.mkt.comm.service.adapter.web.vo.request.CommReportCreateRequest;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommFavoriteView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommFollowView;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommInteractionStatView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommLikeView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommInteractionAppService;
+import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommInteractionStatAppService;
 import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommReportAppService;
+import net.hwyz.iov.cloud.mkt.comm.service.common.enums.BizType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.TargetType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.util.CommGuard;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -35,6 +39,7 @@ public class MobileCommInteractionController {
 
     private final CommInteractionAppService interactionAppService;
     private final CommReportAppService reportAppService;
+    private final CommInteractionStatAppService interactionStatAppService;
 
     /**
      * 点赞（幂等）
@@ -46,6 +51,23 @@ public class MobileCommInteractionController {
     public ApiResponse<CommLikeView> like(@RequestBody @Valid CommLikeRequest request) {
         return ApiResponse.ok(interactionAppService.like(
                 CommWebAssembler.toCmd(request, SecurityContextHolder.getUserId())));
+    }
+
+    /**
+     * 互动目标计数与互动状态（MKT-COMM-DSN-CR-007 §19.5.2）
+     *
+     * @param bizType 目标类型（缺省 POST）
+     * @param bizId   目标标识
+     * @return 计数视图
+     */
+    @GetMapping("/interaction/stat")
+    public ApiResponse<CommInteractionStatView> stat(
+            @RequestParam(value = "bizType", required = false) String bizType,
+            @RequestParam("bizId") String bizId) {
+        return ApiResponse.ok(interactionStatAppService.stat(
+                SecurityContextHolder.getUserId(),
+                CommGuard.parseEnum(bizType, BizType.class, BizType.POST, "bizType"),
+                bizId));
     }
 
     /**

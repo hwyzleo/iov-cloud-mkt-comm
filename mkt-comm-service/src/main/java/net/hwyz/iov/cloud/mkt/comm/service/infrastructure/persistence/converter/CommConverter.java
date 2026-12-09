@@ -2,6 +2,7 @@ package net.hwyz.iov.cloud.mkt.comm.service.infrastructure.persistence.converter
 
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.BanStatus;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.BanType;
+import net.hwyz.iov.cloud.mkt.comm.service.common.enums.BizType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.CommentStatus;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.EnabledStatus;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.FavoriteVisibility;
@@ -25,6 +26,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommGroup;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommGroupJoinRequest;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommGroupMember;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommNotification;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommInteractionStat;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPost;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPostImage;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPostStat;
@@ -37,6 +39,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.infrastructure.persistence.po.CommCom
 import net.hwyz.iov.cloud.mkt.comm.service.infrastructure.persistence.po.CommGroupJoinRequestPo;
 import net.hwyz.iov.cloud.mkt.comm.service.infrastructure.persistence.po.CommGroupMemberPo;
 import net.hwyz.iov.cloud.mkt.comm.service.infrastructure.persistence.po.CommGroupPo;
+import net.hwyz.iov.cloud.mkt.comm.service.infrastructure.persistence.po.CommInteractionStatPo;
 import net.hwyz.iov.cloud.mkt.comm.service.infrastructure.persistence.po.CommNotificationPo;
 import net.hwyz.iov.cloud.mkt.comm.service.infrastructure.persistence.po.CommPostImagePo;
 import net.hwyz.iov.cloud.mkt.comm.service.infrastructure.persistence.po.CommPostPo;
@@ -159,30 +162,38 @@ public final class CommConverter {
     }
 
     public static CommCommentPo fromDomain(CommComment domain) {
+        CommComment normalized = domain.normalizeTarget();
         CommCommentPo po = new CommCommentPo();
-        po.setId(domain.getId());
-        po.setCommentId(domain.getCommentId());
-        po.setPostId(domain.getPostId());
-        po.setUserId(domain.getUserId());
-        po.setContent(domain.getContent());
-        po.setRootId(domain.getRootId());
-        po.setParentId(domain.getParentId());
-        po.setReplyToUserId(domain.getReplyToUserId());
-        po.setLikeCount(domain.getLikeCount());
-        po.setStatus(domain.getStatus() == null ? null : domain.getStatus().name());
-        po.setSensitiveHit(Boolean.TRUE.equals(domain.getSensitiveHit()) ? 1 : 0);
-        po.setPreOfflineStatus(domain.getPreOfflineStatus() == null ? null : domain.getPreOfflineStatus().name());
-        po.setCreateBy(domain.getCreateBy());
-        po.setCreateTime(domain.getCreateTime());
-        po.setModifyBy(domain.getModifyBy());
-        po.setModifyTime(domain.getModifyTime());
+        po.setId(normalized.getId());
+        po.setCommentId(normalized.getCommentId());
+        po.setBizType(normalized.getBizType() == null ? null : normalized.getBizType().name());
+        po.setBizId(normalized.getBizId());
+        // 过渡期兼容列：仅 POST 回填 post_id，其它 bizType 写 NULL（MKT-COMM-DSN-CR-007 §19.2）
+        po.setPostId(normalized.getBizType() == BizType.POST ? normalized.getBizId() : null);
+        po.setUserId(normalized.getUserId());
+        po.setContent(normalized.getContent());
+        po.setRootId(normalized.getRootId());
+        po.setParentId(normalized.getParentId());
+        po.setReplyToUserId(normalized.getReplyToUserId());
+        po.setLikeCount(normalized.getLikeCount());
+        po.setStatus(normalized.getStatus() == null ? null : normalized.getStatus().name());
+        po.setSensitiveHit(Boolean.TRUE.equals(normalized.getSensitiveHit()) ? 1 : 0);
+        po.setPreOfflineStatus(normalized.getPreOfflineStatus() == null ? null
+                : normalized.getPreOfflineStatus().name());
+        po.setCreateBy(normalized.getCreateBy());
+        po.setCreateTime(normalized.getCreateTime());
+        po.setModifyBy(normalized.getModifyBy());
+        po.setModifyTime(normalized.getModifyTime());
         return po;
     }
 
     public static CommComment toDomain(CommCommentPo po) {
+        BizType bizType = po.getBizType() == null ? null : BizType.valueOf(po.getBizType());
         return CommComment.builder()
                 .id(po.getId() == null ? 0L : po.getId())
                 .commentId(po.getCommentId())
+                .bizType(bizType)
+                .bizId(po.getBizId())
                 .postId(po.getPostId())
                 .userId(po.getUserId())
                 .content(po.getContent())
@@ -369,6 +380,20 @@ public final class CommConverter {
                 .commentCount(po.getCommentCount() == null ? 0L : po.getCommentCount())
                 .favoriteCount(po.getFavoriteCount() == null ? 0L : po.getFavoriteCount())
                 .shareCount(po.getShareCount() == null ? 0L : po.getShareCount())
+                .build();
+    }
+
+    public static CommInteractionStat toDomain(CommInteractionStatPo po) {
+        return CommInteractionStat.builder()
+                .id(po.getId() == null ? 0L : po.getId())
+                .bizType(po.getBizType() == null ? null : BizType.valueOf(po.getBizType()))
+                .bizId(po.getBizId())
+                .likeCount(po.getLikeCount() == null ? 0L : po.getLikeCount())
+                .commentCount(po.getCommentCount() == null ? 0L : po.getCommentCount())
+                .createBy(po.getCreateBy())
+                .createTime(po.getCreateTime())
+                .modifyBy(po.getModifyBy())
+                .modifyTime(po.getModifyTime())
                 .build();
     }
 

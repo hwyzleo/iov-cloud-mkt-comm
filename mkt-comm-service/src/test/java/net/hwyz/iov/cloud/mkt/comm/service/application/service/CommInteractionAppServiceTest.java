@@ -3,6 +3,8 @@ package net.hwyz.iov.cloud.mkt.comm.service.application.service;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommFollowCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommFavoriteCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommTargetCmd;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommLikeView;
+import net.hwyz.iov.cloud.mkt.comm.service.support.InteractionFixtures;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommFollowView;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.NotificationType;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.PostStatus;
@@ -37,7 +39,9 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -76,13 +80,23 @@ class CommInteractionAppServiceTest {
     @Mock
     private CommNotificationDispatcher notificationDispatcher;
 
+    private InteractionFixtures.ActivityGatewayStub activityGateway;
+
+    private InteractionFixtures.InMemoryCounter activityCounter;
+
     private CommInteractionAppService interactionAppService;
 
     @BeforeEach
     void setUp() {
+        activityGateway = new InteractionFixtures.ActivityGatewayStub();
+        activityCounter = new InteractionFixtures.InMemoryCounter();
         interactionAppService = new CommInteractionAppService(postRepository, commentRepository,
                 postStatRepository, likeRepository, favoriteRepository, followRepository, blockRepository,
-                banPolicy, notificationDispatcher, Clock.fixed(NOW, ZoneOffset.UTC));
+                banPolicy, notificationDispatcher,
+                InteractionFixtures.registry(postRepository, postStatRepository,
+                        org.mockito.Mockito.mock(net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommGroupPolicy.class),
+                        activityGateway, activityCounter, false),
+                Clock.fixed(NOW, ZoneOffset.UTC));
         when(postRepository.findByPostId("cp_1")).thenReturn(Optional.of(CommPost.builder()
                 .postId("cp_1").userId("u1").status(PostStatus.PUBLISHED).build()));
         when(postStatRepository.findByPostIds(any())).thenReturn(Map.of("cp_1",
@@ -114,6 +128,57 @@ class CommInteractionAppServiceTest {
         assertEquals(CommErrorCode.COMM_BLOCKED.getCode(), exception.getErrorCode().getCode());
         verify(likeRepository, never()).insertIgnore(anyString(), anyString(), any(), anyString(),
                 anyString(), any());
+    }
+
+
+    @Test
+    @DisplayName("活动点赞：计数分派到活动统计，无作者不发通知")
+    void 活动点赞() {
+        when(likeRepository.insertIgnore(anyString(), eq("u2"), eq(TargetType.ACTIVITY), eq("ca_1"),
+                eq("u2"), any())).thenReturn(true);
+        CommLikeView view = interactionAppService.like(CommTargetCmd.builder()
+                .targetType(TargetType.ACTIVITY).targetId("ca_1").operator("u2").build());
+        assertTrue(view.isLiked());
+        assertEquals(1L, activityCounter.likeCount("ca_1"));
+        verify(postStatRepository, never()).increaseLike(anyString(), anyInt(), anyString(), any());
+        verify(notificationDispatcher, never()).notify(anyString(), anyString(), any(), anyString(),
+                anyString());
+    }
+
+    @Test
+    @DisplayName("活动未开启点赞返回不可互动")
+    void 活动未开启点赞() {
+        activityGateway.withTarget(
+                net.hwyz.iov.cloud.mkt.comm.service.domain.interaction.InteractionTarget
+                        .of(net.hwyz.iov.cloud.mkt.comm.service.common.enums.BizType.ACTIVITY,
+                                "ca_1", null, true, false));
+        CommException exception = assertThrows(CommException.class,
+                () -> interactionAppService.like(CommTargetCmd.builder()
+                        .targetType(TargetType.ACTIVITY).targetId("ca_1").operator("u2").build()));
+        assertEquals(CommErrorCode.COMM_TARGET_NOT_INTERACTABLE.getCode(),
+                exception.getErrorCode().getCode());
+        verify(likeRepository, never()).insertIgnore(anyString(), anyString(), any(), anyString(),
+                anyString(), any());
+    }
+
+    @Test
+    @DisplayName("活动目标不存在返回目标不存在")
+    void 活动目标不存在() {
+        activityGateway.withFailure(new CommException(CommErrorCode.COMM_TARGET_NOT_FOUND, "不存在"));
+        CommException exception = assertThrows(CommException.class,
+                () -> interactionAppService.like(CommTargetCmd.builder()
+                        .targetType(TargetType.ACTIVITY).targetId("ca_1").operator("u2").build()));
+        assertEquals(CommErrorCode.COMM_TARGET_NOT_FOUND.getCode(), exception.getErrorCode().getCode());
+    }
+
+    @Test
+    @DisplayName("取消点赞不校验目标：活动下线后仍可清理点赞")
+    void 取消点赞不校验目标() {
+        activityGateway.withFailure(new CommException(CommErrorCode.COMM_TARGET_NOT_INTERACTABLE, "已下线"));
+        when(likeRepository.delete("u2", TargetType.ACTIVITY, "ca_1")).thenReturn(1);
+        CommLikeView view = interactionAppService.unlike("u2", TargetType.ACTIVITY, "ca_1");
+        assertTrue(!view.isLiked());
+        assertEquals(-1L, activityCounter.likeCount("ca_1"));
     }
 
     @Test

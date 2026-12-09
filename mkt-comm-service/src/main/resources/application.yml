@@ -25,6 +25,12 @@ spring:
           ciamUserService:
             connect-timeout: 500
             read-timeout: 500
+          # MKT-CMS 活动互动目标只读校验（MKT-COMM-DSN-CR-007）：位于写路径前置链路上，
+          # connect/read 必须 ≤300ms；上游异常由 ActivityInteractionTargetGateway 统一映射为
+          # 104017（fail-closed），不开启全局 Feign 降级以保留 MdmCarLineClient 原始 HTTP 语义。
+          commCmsActivityTargetClient:
+            connect-timeout: 300
+            read-timeout: 300
 
 mybatis-plus:
   mapper-locations: classpath*:mappers/*.xml
@@ -46,3 +52,12 @@ comm:
   group-member-limit-default: ${COMM_GROUP_MEMBER_LIMIT_DEFAULT:500}
   group-member-limit-max: ${COMM_GROUP_MEMBER_LIMIT_MAX:5000}
   group-mute-max-minutes: ${COMM_GROUP_MUTE_MAX_MINUTES:43200}
+  # 通用互动子域（MKT-COMM-DSN-CR-007）：机审直通开关默认关闭 = 活动评论全量人工先审
+  interaction:
+    activity-comment-auto-pass: ${COMM_ACTIVITY_COMMENT_AUTO_PASS:false}
+    comment-batch-review-limit: ${COMM_COMMENT_BATCH_REVIEW_LIMIT:100}
+    count-batch-limit: ${COMM_INTERACTION_COUNT_BATCH_LIMIT:200}
+    cms-connect-timeout-ms: ${COMM_CMS_CONNECT_TIMEOUT_MS:300}
+    cms-read-timeout-ms: ${COMM_CMS_READ_TIMEOUT_MS:300}
+    activity-target-cache-ttl-seconds: ${COMM_ACTIVITY_TARGET_CACHE_TTL:10}
+    activity-target-cache-max-size: ${COMM_ACTIVITY_TARGET_CACHE_MAX:10000}

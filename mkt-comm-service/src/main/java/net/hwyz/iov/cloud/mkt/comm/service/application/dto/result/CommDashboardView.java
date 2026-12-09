@@ -46,5 +46,10 @@ public class CommDashboardView {
      */
     private double approvalRate;
 
+    /**
+     * 活动互动单列指标（additive；MKT-COMM-DSN-CR-007）
+     */
+    private CommActivityInteractionView activityInteraction;
+
     private List<CommDashboardTrendView> trend;
 }

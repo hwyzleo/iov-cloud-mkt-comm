@@ -4,9 +4,11 @@ import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunityFeedCursorResponse;
 import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunityFeedItemResponse;
 import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunityGroupItemResponse;
 import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunityGroupPageResponse;
+import net.hwyz.iov.cloud.mkt.comm.api.vo.response.InteractionCountResponse;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommCursorView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommDiscoverFeedItemView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommGroupView;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommInteractionCountView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPageView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPostView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommStatView;
@@ -55,6 +57,25 @@ public final class CommServiceAssembler {
                 .size(page.getSize())
                 .items(items)
                 .build();
+    }
+
+    /**
+     * 互动计数批量出参（MKT-COMM-DSN-CR-007 §19.5.1）
+     *
+     * @param counts 应用计数视图
+     * @return API 计数出参
+     */
+    public static List<InteractionCountResponse> toInteractionCounts(List<CommInteractionCountView> counts) {
+        if (counts == null || counts.isEmpty()) {
+            return List.of();
+        }
+        return counts.stream()
+                .map(view -> InteractionCountResponse.builder()
+                        .bizId(view.getBizId())
+                        .likeCount(view.getLikeCount())
+                        .commentCount(view.getCommentCount())
+                        .build())
+                .collect(Collectors.toList());
     }
 
     private static CommunityFeedItemResponse toFeedItem(CommDiscoverFeedItemView item) {
