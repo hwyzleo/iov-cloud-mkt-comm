@@ -36,6 +36,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.mockito.quality.Strictness;
 
 import java.time.Clock;
@@ -88,6 +90,8 @@ class CommCommentAppServiceTest {
     private CommNotificationDispatcher notificationDispatcher;
     @Mock
     private CommAuthorResolver authorResolver;
+    @Mock
+    private PlatformTransactionManager transactionManager;
 
     private InteractionFixtures.ActivityGatewayStub activityGateway;
 
@@ -99,14 +103,19 @@ class CommCommentAppServiceTest {
     void setUp() {
         activityGateway = new InteractionFixtures.ActivityGatewayStub();
         activityCounter = new InteractionFixtures.InMemoryCounter();
-        commentAppService = new CommCommentAppService(commentRepository, likeRepository, blockRepository,
-                sensitiveWordFilter, banPolicy, notificationDispatcher, authorResolver,
-                InteractionFixtures.registry(postRepository, postStatRepository, groupPolicy,
-                        activityGateway, activityCounter, false),
-                new CommProperties(), Clock.fixed(NOW, ZoneOffset.UTC));
+        when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+        commentAppService = newService(false);
         when(authorResolver.resolve(any())).thenReturn(Map.of());
         when(postRepository.findByPostId("cp_1")).thenReturn(Optional.of(CommPost.builder()
                 .postId("cp_1").userId("u1").status(PostStatus.PUBLISHED).build()));
+    }
+
+    private CommCommentAppService newService(boolean autoPass) {
+        return new CommCommentAppService(commentRepository, likeRepository, blockRepository,
+                sensitiveWordFilter, banPolicy, notificationDispatcher, authorResolver,
+                InteractionFixtures.registry(postRepository, postStatRepository, groupPolicy,
+                        activityGateway, activityCounter, autoPass),
+                new CommProperties(), transactionManager, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     @Test
@@ -257,11 +266,7 @@ class CommCommentAppServiceTest {
     @Test
     @DisplayName("机审直通开关打开时活动评论直发并计入活动统计")
     void 活动机审直通() {
-        commentAppService = new CommCommentAppService(commentRepository, likeRepository, blockRepository,
-                sensitiveWordFilter, banPolicy, notificationDispatcher, authorResolver,
-                InteractionFixtures.registry(postRepository, postStatRepository, groupPolicy,
-                        activityGateway, activityCounter, true),
-                new CommProperties(), Clock.fixed(NOW, ZoneOffset.UTC));
+        commentAppService = newService(true);
         when(sensitiveWordFilter.match(anyString())).thenReturn(null);
         CommCommentView view = commentAppService.create(CommCommentCmd.builder()
                 .bizType(BizType.ACTIVITY).bizId("ca_1").content("活动不错").operator("u2").build());
@@ -345,6 +350,25 @@ class CommCommentAppServiceTest {
     }
 
     @Test
+    @DisplayName("批量审核：每条独立开启 REQUIRES_NEW 事务（避免自调用绕过代理）")
+    void 批量审核独立事务() {
+        when(commentRepository.findByCommentId("cc_1")).thenReturn(Optional.of(CommComment.builder()
+                .commentId("cc_1").bizType(BizType.ACTIVITY).bizId("ca_1").userId("u2")
+                .content("内容").rootId("0").parentId("0").replyToUserId("")
+                .likeCount(0L).status(CommentStatus.PENDING).build()));
+        when(commentRepository.findByCommentId("cc_2")).thenReturn(Optional.of(CommComment.builder()
+                .commentId("cc_2").bizType(BizType.ACTIVITY).bizId("ca_1").userId("u2")
+                .content("内容2").rootId("0").parentId("0").replyToUserId("")
+                .likeCount(0L).status(CommentStatus.PENDING).build()));
+        when(commentRepository.updateStatus(anyString(), eq(CommentStatus.PENDING),
+                eq(CommentStatus.VISIBLE), eq("op"), any())).thenReturn(1);
+        commentAppService.reviewBatch(CommCommentBatchReviewCmd.builder()
+                .commentIds(List.of("cc_1", "cc_2")).approved(true).operator("op").build());
+        verify(transactionManager, org.mockito.Mockito.times(2)).getTransaction(any());
+        assertEquals(2L, activityCounter.commentCount("ca_1"));
+    }
+
+    @Test
     @DisplayName("本人待审可见：查询条件携带 viewer，他人列表只查可见")
     void 本人待审可见() {
         when(commentRepository.search(any())).thenReturn(CommPage.empty(0, 10));
@@ -358,5 +382,27 @@ class CommCommentAppServiceTest {
         commentAppService.listByTarget(null, BizType.ACTIVITY, "ca_1", 0, 10);
         verify(commentRepository, org.mockito.Mockito.times(2)).search(captor.capture());
         assertNull(captor.getValue().getIncludePendingForUser());
+    }
+
+    @Test
+    @DisplayName("楼中楼回复列表：本人可见自己的待审回复，他人只查可见")
+    void 楼中楼本人待审可见() {
+        when(commentRepository.findByCommentId("cc_root")).thenReturn(Optional.of(CommComment.builder()
+                .commentId("cc_root").bizType(BizType.ACTIVITY).bizId("ca_1").userId("u3")
+                .content("根评论").rootId("0").parentId("0")
+                .status(CommentStatus.VISIBLE).build()));
+        when(commentRepository.search(any())).thenReturn(CommPage.empty(0, 10));
+
+        commentAppService.replies("u2", "cc_root", 0, 10);
+        ArgumentCaptor<CommCommentQuery> captor = ArgumentCaptor.forClass(CommCommentQuery.class);
+        verify(commentRepository).search(captor.capture());
+        assertEquals("u2", captor.getValue().getIncludePendingForUser());
+        assertNull(captor.getValue().getStatus());
+        assertEquals("cc_root", captor.getValue().getRootId());
+
+        commentAppService.replies(null, "cc_root", 0, 10);
+        verify(commentRepository, org.mockito.Mockito.times(2)).search(captor.capture());
+        assertNull(captor.getValue().getIncludePendingForUser());
+        assertNull(captor.getValue().getStatus());
     }
 }

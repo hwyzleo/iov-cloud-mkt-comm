@@ -50,13 +50,16 @@ public class CommCommentRepositoryImpl implements CommCommentRepository {
     @Override
     public CommPage<CommComment> search(CommCommentQuery query) {
         QueryWrapper<CommCommentPo> wrapper = new QueryWrapper<>();
+        BizType bizType = query.getBizType();
         String bizId = StringUtils.hasText(query.getBizId()) ? query.getBizId().trim() : null;
         if (bizId == null && StringUtils.hasText(query.getPostId())) {
             // 过渡期兼容：postId 等价于 bizType=POST + bizId=postId（MKT-COMM-DSN-CR-007）
             bizId = query.getPostId().trim();
-            wrapper.eq("biz_type", BizType.POST.name());
-        } else if (bizId != null) {
-            wrapper.eq("biz_type", (query.getBizType() == null ? BizType.POST : query.getBizType()).name());
+            bizType = BizType.POST;
+        }
+        // 来源维度与目标标识解耦：仅按来源筛选时也必须过滤 biz_type（审核列表「来源」下拉只传 bizType）
+        if (bizType != null) {
+            wrapper.eq("biz_type", bizType.name());
         }
         if (bizId != null) {
             wrapper.eq("biz_id", bizId);

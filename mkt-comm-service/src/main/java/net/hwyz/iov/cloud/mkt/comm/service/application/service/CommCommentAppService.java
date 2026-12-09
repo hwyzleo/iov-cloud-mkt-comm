@@ -36,7 +36,10 @@ import net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommNotificationDispat
 import net.hwyz.iov.cloud.mkt.comm.service.domain.service.CommSensitiveWordFilter;
 import net.hwyz.iov.cloud.mkt.comm.service.infrastructure.config.CommProperties;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 import java.time.Clock;
@@ -73,6 +76,7 @@ public class CommCommentAppService {
     private final CommAuthorResolver authorResolver;
     private final InteractionRegistry interactionRegistry;
     private final CommProperties properties;
+    private final PlatformTransactionManager transactionManager;
     private final Clock commClock;
 
     /**
@@ -233,11 +237,12 @@ public class CommCommentAppService {
         interactionRegistry.target(rootTarget.getBizType()).requireReadable(rootTarget.getBizId());
         int[] paging = CommGuard.requirePage(page, size,
                 properties.getPageSizeDefault(), properties.getPageSizeMax());
+        // 与一级评论列表口径一致：公开只读 VISIBLE，本人额外可见自己的 PENDING（活动先审后发场景）
         CommPage<CommComment> result = commentRepository.search(CommCommentQuery.builder()
                 .bizType(rootTarget.getBizType())
                 .bizId(rootTarget.getBizId())
                 .rootId(root.getCommentId())
-                .status(CommentStatus.VISIBLE)
+                .includePendingForUser(StringUtils.hasText(viewer) ? viewer : null)
                 .page(paging[0])
                 .size(paging[1])
                 .build());
@@ -280,7 +285,22 @@ public class CommCommentAppService {
     public CommCommentView review(CommReviewCmd cmd) {
         String operator = CommGuard.requireOperator(cmd.getOperator());
         String commentId = CommGuard.requireText(cmd.getTargetId(), "评论标识", 64);
-        boolean approved = Boolean.TRUE.equals(cmd.getApproved());
+        return doReview(operator, commentId, Boolean.TRUE.equals(cmd.getApproved()));
+    }
+
+    /**
+     * 单条审核事务内逻辑（供单条端点与批量审核复用）
+     * <p>
+     * 必须是私有方法：单条端点经 Spring 代理进入 {@link #review(CommReviewCmd)} 开启事务；
+     * 批量审核由 {@link #reviewBatch} 用 REQUIRES_NEW 的 {@link TransactionTemplate} 包裹本方法，
+     * 保证「单条原子 + 逐条独立」，避免自调用绕过代理导致状态与计数不在同一事务。
+     *
+     * @param operator  操作人
+     * @param commentId 评论标识
+     * @param approved  是否通过
+     * @return 审核后的评论视图
+     */
+    private CommCommentView doReview(String operator, String commentId, boolean approved) {
         CommComment comment = requireComment(commentId);
         if (!CommComment.reviewable(comment.getStatus())) {
             throw new CommException(CommErrorCode.COMM_REVIEW_ALREADY_HANDLED, "该评论已审核处理");
@@ -322,16 +342,15 @@ public class CommCommentAppService {
             throw new CommException(CommErrorCode.COMM_INVALID_ARGUMENT,
                     "批量审核单次不得超过 " + limit + " 条");
         }
+        boolean approved = Boolean.TRUE.equals(cmd.getApproved());
+        TransactionTemplate itemTransaction = new TransactionTemplate(transactionManager);
+        itemTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         int success = 0;
         List<String> failures = new ArrayList<>();
         for (String commentId : commentIds) {
             try {
-                review(CommReviewCmd.builder()
-                        .targetId(commentId)
-                        .approved(cmd.getApproved())
-                        .reason(cmd.getReason())
-                        .operator(operator)
-                        .build());
+                // 逐条独立事务：本条状态 + 计数 + 通知要么全部生效，要么全部回滚，不影响其它条目
+                itemTransaction.executeWithoutResult(status -> doReview(operator, commentId, approved));
                 success++;
             } catch (CommException exception) {
                 failures.add(commentId);

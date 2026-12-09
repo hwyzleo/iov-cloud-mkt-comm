@@ -6,6 +6,7 @@ import net.hwyz.iov.cloud.edd.mdm.api.vo.response.CarLineResponse;
 import net.hwyz.iov.cloud.edd.oss.api.service.ImageService;
 import net.hwyz.iov.cloud.framework.mysql.config.MyBatisMetaObjectHandler;
 import net.hwyz.iov.cloud.framework.mysql.config.MyBatisPlusConfig;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommCommentBatchReviewCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommCommentCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommGroupCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommOperatorPostCmd;
@@ -20,6 +21,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommReportCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommReviewCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.cmd.CommTargetCmd;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommCursorView;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommBatchReviewView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommCommentView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommLikeView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommDashboardView;
@@ -1321,5 +1323,73 @@ class CommFlowIT {
                         + " AND status = 'VISIBLE' ORDER BY create_time DESC", post.getPostId());
         assertFalse(plans.isEmpty());
         assertEquals("idx_comment_biz_root", plans.get(0).get("key"));
+    }
+
+    @Test
+    @DisplayName("AT-031：评论审核「来源」筛选仅传 bizType 也生效（仓储层 SQL）")
+    void 评论审核来源筛选() {
+        when(cmsActivityTargetClient.getTarget("ca_it_1")).thenReturn(activityTarget(true, true, true, true));
+        CommPostView post = postAppService.create(CommPostCmd.builder()
+                .content("帖子内容").operator("u_act_1").build());
+        postAppService.review(CommReviewCmd.builder()
+                .targetId(post.getPostId()).approved(true).operator(OPERATOR).build());
+        commentAppService.create(CommCommentCmd.builder()
+                .postId(post.getPostId()).content("帖子评论").operator("u_act_2").build());
+        commentAppService.create(CommCommentCmd.builder()
+                .bizType(BizType.ACTIVITY).bizId("ca_it_1").content("活动评论").operator("u_act_1").build());
+
+        // 仅按来源筛选（MPT-UI「来源」下拉只传 bizType，不传 bizId）
+        CommPageView<CommCommentView> onlyActivity = commentAppService.reviewList(
+                null, BizType.ACTIVITY, null, null, 0, 20);
+        assertEquals(1L, onlyActivity.getTotal());
+        assertEquals("ACTIVITY", onlyActivity.getItems().get(0).getBizType());
+
+        CommPageView<CommCommentView> onlyPost = commentAppService.reviewList(
+                null, BizType.POST, null, null, 0, 20);
+        assertEquals(1L, onlyPost.getTotal());
+        assertEquals("POST", onlyPost.getItems().get(0).getBizType());
+
+        CommPageView<CommCommentView> all = commentAppService.reviewList(null, null, null, null, 0, 20);
+        assertEquals(2L, all.getTotal());
+    }
+
+    @Test
+    @DisplayName("AT-032：批量审核逐条独立事务——部分成功仍落库且不影响其它条目")
+    void 批量审核部分成功() {
+        when(cmsActivityTargetClient.getTarget("ca_it_1")).thenReturn(activityTarget(true, true, true, true));
+        CommCommentView first = commentAppService.create(CommCommentCmd.builder()
+                .bizType(BizType.ACTIVITY).bizId("ca_it_1").content("待审一").operator("u_act_1").build());
+        CommCommentView second = commentAppService.create(CommCommentCmd.builder()
+                .bizType(BizType.ACTIVITY).bizId("ca_it_1").content("待审二").operator("u_act_2").build());
+        CommBatchReviewView result = commentAppService.reviewBatch(CommCommentBatchReviewCmd.builder()
+                .commentIds(java.util.Arrays.asList(first.getCommentId(), "cc_not_exist",
+                        second.getCommentId()))
+                .approved(true).operator(OPERATOR).build());
+        assertEquals(2, result.getSuccess());
+        assertEquals(1, result.getFailed());
+        assertEquals(java.util.List.of("cc_not_exist"), result.getFailures());
+        assertEquals(2L, statCount("SELECT comment_count FROM comm_interaction_stat WHERE biz_id = ?", "ca_it_1"));
+        assertEquals(2L, statCount("SELECT COUNT(*) FROM comm_comment WHERE status = 'VISIBLE'"));
+    }
+
+    @Test
+    @DisplayName("AT-033：楼中楼回复列表本人可见待审回复，他人仅见可见回复")
+    void 楼中楼本人待审可见() {
+        when(cmsActivityTargetClient.getTarget("ca_it_1")).thenReturn(activityTarget(true, true, true, true));
+        CommCommentView root = commentAppService.create(CommCommentCmd.builder()
+                .bizType(BizType.ACTIVITY).bizId("ca_it_1").content("根评论").operator("u_act_1").build());
+        commentAppService.review(CommReviewCmd.builder()
+                .targetId(root.getCommentId()).approved(true).operator(OPERATOR).build());
+        CommCommentView reply = commentAppService.create(CommCommentCmd.builder()
+                .bizType(BizType.ACTIVITY).bizId("ca_it_1").content("待审回复")
+                .parentId(root.getCommentId()).operator("u_act_2").build());
+
+        assertEquals(1L, commentAppService.replies("u_act_2", root.getCommentId(), 0, 20).getTotal());
+        assertEquals(0L, commentAppService.replies("u_act_3", root.getCommentId(), 0, 20).getTotal());
+
+        commentAppService.review(CommReviewCmd.builder()
+                .targetId(reply.getCommentId()).approved(true).operator(OPERATOR).build());
+        assertEquals(1L, commentAppService.replies("u_act_3", root.getCommentId(), 0, 20).getTotal());
+        assertEquals(2L, statCount("SELECT comment_count FROM comm_interaction_stat WHERE biz_id = ?", "ca_it_1"));
     }
 }
