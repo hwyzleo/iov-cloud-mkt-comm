@@ -29,6 +29,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommGroupQuery;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPage;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPost;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPostQuery;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommUserRef;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommGroupJoinRequestRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommGroupMemberRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommGroupRepository;
@@ -73,6 +74,7 @@ public class CommGroupAppService {
     private final CommVehicleSeriesGateway vehicleSeriesGateway;
     private final CommGroupPolicy groupPolicy;
     private final CommNotificationDispatcher notificationDispatcher;
+    private final CommAuthorResolver authorResolver;
     private final CommProperties properties;
     private final Clock commClock;
 
@@ -255,6 +257,16 @@ public class CommGroupAppService {
         int memberLimit = resolveMemberLimit(cmd.getMemberLimit(), 0);
         String ownerId = StringUtils.hasText(cmd.getOwnerId())
                 ? CommGuard.requireText(cmd.getOwnerId(), "群主标识", 64) : operator;
+        // 显式指定群主时要求真实账号（fail-closed）：未命中与 CIAM 降级一律拒绝，避免把脏 userId 写成群主
+        CommUserRef owner = null;
+        if (StringUtils.hasText(cmd.getOwnerId())) {
+            Map<String, CommUserRef> owners = authorResolver.resolve(List.of(ownerId));
+            owner = owners == null ? null : owners.get(ownerId);
+            if (owner == null) {
+                throw new CommException(CommErrorCode.COMM_GROUP_OWNER_NOT_FOUND,
+                        "群主账号不存在或账号服务不可用: " + ownerId);
+            }
+        }
         Instant now = Instant.now(commClock);
         CommGroup group = CommGroup.builder()
                 .groupId(CommIdGenerator.groupId())
@@ -291,7 +303,9 @@ public class CommGroupAppService {
                 .build());
         log.info("运营建群: groupId={}, groupType={}, joinMode={}, ownerId={}, operator={}",
                 group.getGroupId(), groupType, joinMode, ownerId, operator);
-        return toDetail(group.toBuilder().memberCount(1).build(), operator);
+        CommGroupView view = toDetail(group.toBuilder().memberCount(1).build(), operator);
+        view.setOwnerName(owner == null ? null : displayName(owner.getNickname()));
+        return view;
     }
 
     /**
@@ -357,7 +371,35 @@ public class CommGroupAppService {
                 .size(paging[1])
                 .build());
         List<CommGroupView> views = toViews(result.getItems(), null);
+        fillOwnerNames(views);
         return CommPageView.of(views, result.getTotal(), result.getPage(), result.getSize(), view -> view);
+    }
+
+    /**
+     * 批量回填群主昵称（运营端列表；SEC-CIAM 只读引用，不可用时保持空，不阻断列表）
+     *
+     * @param views 群组视图列表
+     */
+    private void fillOwnerNames(List<CommGroupView> views) {
+        if (views == null || views.isEmpty()) {
+            return;
+        }
+        Map<String, CommUserRef> owners = authorResolver.resolve(views.stream()
+                .map(CommGroupView::getOwnerId)
+                .collect(Collectors.toList()));
+        if (owners == null || owners.isEmpty()) {
+            return;
+        }
+        for (CommGroupView view : views) {
+            CommUserRef owner = owners.get(view.getOwnerId());
+            if (owner != null) {
+                view.setOwnerName(displayName(owner.getNickname()));
+            }
+        }
+    }
+
+    private String displayName(String value) {
+        return StringUtils.hasText(value) ? value.trim() : null;
     }
 
     /**

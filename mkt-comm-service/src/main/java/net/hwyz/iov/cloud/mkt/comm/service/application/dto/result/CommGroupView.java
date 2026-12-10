@@ -49,6 +49,11 @@ public class CommGroupView {
 
     private String ownerId;
 
+    /**
+     * 群主昵称（SEC-CIAM 只读引用，账号不可用或旧数据未命中时为空）
+     */
+    private String ownerName;
+
     private String status;
 
     /**

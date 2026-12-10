@@ -174,7 +174,12 @@ public enum CommErrorCode implements ErrorCode {
     /**
      * 互动目标当前不可互动（已下线/未开始/已结束/评论或点赞开关关闭）
      */
-    COMM_TARGET_NOT_INTERACTABLE("104031", "互动目标当前不可互动");
+    COMM_TARGET_NOT_INTERACTABLE("104031", "互动目标当前不可互动"),
+
+    /**
+     * 群主账号不存在或账号服务不可用（运营建群 fail-closed，MKT-COMM-DSN-CR-002 修订）
+     */
+    COMM_GROUP_OWNER_NOT_FOUND("104032", "群主账号不存在或暂不可用");
 
     private final String code;
     private final String message;

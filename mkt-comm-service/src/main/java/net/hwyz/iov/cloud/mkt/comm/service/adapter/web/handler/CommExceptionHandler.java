@@ -127,6 +127,7 @@ public class CommExceptionHandler {
                 || CommErrorCode.COMM_GROUP_NOT_FOUND.getCode().equals(code)
                 || CommErrorCode.COMM_GROUP_JOIN_REQUEST_NOT_FOUND.getCode().equals(code)
                 || CommErrorCode.COMM_AUTHOR_NOT_FOUND.getCode().equals(code)
+                || CommErrorCode.COMM_GROUP_OWNER_NOT_FOUND.getCode().equals(code)
                 || CommErrorCode.COMM_TARGET_NOT_FOUND.getCode().equals(code)) {
             return HttpStatus.NOT_FOUND;
         }

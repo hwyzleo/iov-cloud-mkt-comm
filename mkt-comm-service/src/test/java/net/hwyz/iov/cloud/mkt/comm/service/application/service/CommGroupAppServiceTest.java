@@ -20,6 +20,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommGroupMember;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommGroupQuery;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPage;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPost;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommUserRef;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommVehicleSeries;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommGroupJoinRequestRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommGroupMemberRepository;
@@ -42,6 +43,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -84,6 +86,8 @@ class CommGroupAppServiceTest {
     private CommVehicleSeriesGateway vehicleSeriesGateway;
     @Mock
     private CommNotificationDispatcher notificationDispatcher;
+    @Mock
+    private CommAuthorResolver authorResolver;
 
     private CommGroupAppService groupAppService;
 
@@ -96,7 +100,7 @@ class CommGroupAppServiceTest {
                 Clock.fixed(NOW, ZoneOffset.UTC));
         groupAppService = new CommGroupAppService(groupRepository, memberRepository, joinRequestRepository,
                 postRepository, postAppService, vehicleSeriesGateway, groupPolicy, notificationDispatcher,
-                properties, Clock.fixed(NOW, ZoneOffset.UTC));
+                authorResolver, properties, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     @Test
@@ -155,6 +159,58 @@ class CommGroupAppServiceTest {
         assertEquals(CommErrorCode.COMM_TEMPORARILY_UNAVAILABLE.getCode(),
                 exception.getErrorCode().getCode());
         verify(groupRepository, never()).insert(any());
+    }
+
+    @Test
+    @DisplayName("运营建群：指定群主账号不存在时拒绝（104032，fail-closed）")
+    void 群主账号不存在拒绝建群() {
+        when(authorResolver.resolve(List.of("ghost"))).thenReturn(Map.of());
+
+        CommException exception = assertThrows(CommException.class, () -> groupAppService.create(
+                CommGroupCmd.builder().operator("mpt").name("兴趣圈").groupType(GroupType.INTEREST)
+                        .joinMode(GroupJoinMode.FREE).ownerId("ghost").build()));
+
+        assertEquals(CommErrorCode.COMM_GROUP_OWNER_NOT_FOUND.getCode(),
+                exception.getErrorCode().getCode());
+        verify(groupRepository, never()).insert(any());
+        verify(memberRepository, never()).insert(any());
+    }
+
+    @Test
+    @DisplayName("运营建群：指定群主账号命中时写入该群主并回显昵称")
+    void 指定群主建群并回显昵称() {
+        when(authorResolver.resolve(List.of("u9"))).thenReturn(Map.of("u9", CommUserRef.builder()
+                .userId("u9").nickname(" 阿耀 ").build()));
+        when(groupRepository.reserveMemberSlot(anyString(), anyString(), any())).thenReturn(1);
+        when(memberRepository.findByGroupAndUser(anyString(), anyString()))
+                .thenReturn(Optional.of(member("m1", "g1", "u9", GroupMemberRole.OWNER)));
+
+        CommGroupView view = groupAppService.create(CommGroupCmd.builder()
+                .operator("mpt").name("兴趣圈").groupType(GroupType.INTEREST)
+                .joinMode(GroupJoinMode.FREE).ownerId("u9").build());
+
+        ArgumentCaptor<CommGroup> captor = ArgumentCaptor.forClass(CommGroup.class);
+        verify(groupRepository).insert(captor.capture());
+        assertEquals("u9", captor.getValue().getOwnerId());
+        assertEquals("阿耀", view.getOwnerName());
+    }
+
+    @Test
+    @DisplayName("运营端群组列表：回填群主昵称（CIAM 不可用时保持空）")
+    void 运营端群组列表回填群主昵称() {
+        when(groupRepository.search(any())).thenReturn(CommPage.<CommGroup>builder()
+                .items(List.of(group("g1", "星舰 7 车友群", GroupType.CAR_FRIEND, GroupJoinMode.REVIEW)))
+                .total(1).page(0).size(10).build());
+        when(vehicleSeriesGateway.findSeries("CL_1")).thenReturn(Optional.of(
+                CommVehicleSeries.builder().seriesId("CL_1").name("星舰 7").build()));
+        when(authorResolver.resolve(List.of("owner"))).thenReturn(Map.of("owner", CommUserRef.builder()
+                .userId("owner").nickname(" 阿耀 ").build()));
+
+        CommPageView<CommGroupView> page = groupAppService.mptList(null, null, null, 0, 10);
+
+        CommGroupView view = page.getItems().get(0);
+        assertEquals("owner", view.getOwnerId());
+        assertEquals("阿耀", view.getOwnerName());
     }
 
     @Test
