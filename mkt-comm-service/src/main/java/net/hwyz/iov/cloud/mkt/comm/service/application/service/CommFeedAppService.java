@@ -19,17 +19,12 @@ import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPost;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPostQuery;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommTopic;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommTopicQuery;
-import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommBlockRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommPostRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommTopicRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.infrastructure.config.CommProperties;
 import org.springframework.stereotype.Service;
-import org.springframework.util.StringUtils;
 
-import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -37,6 +32,8 @@ import java.util.stream.Collectors;
  * <p>
  * 关注流用 SQL 子查询表达「作者 ∈ 关注集合」；拉黑关系在 SQL 层排除；
  * 搜索走数据库分页（平台未接入 Elasticsearch，初版等价语义，ES 升级见 CR 记录）。
+ * MKT-COMM-DSN-CR-008 §20.5：双向拉黑口径下沉到 {@link CommBlockedUserResolver}，
+ * 与服务层聚合搜索共用，C 端语义不变。
  *
  * @author hwyz_leo
  */
@@ -47,7 +44,7 @@ public class CommFeedAppService {
 
     private final CommPostRepository postRepository;
     private final CommTopicRepository topicRepository;
-    private final CommBlockRepository blockRepository;
+    private final CommBlockedUserResolver blockedUserResolver;
     private final CommPostAppService postAppService;
     private final CommProperties properties;
 
@@ -161,12 +158,6 @@ public class CommFeedAppService {
     }
 
     private List<String> blockedUsers(String viewer) {
-        if (!StringUtils.hasText(viewer)) {
-            return List.of();
-        }
-        Set<String> excluded = new LinkedHashSet<>();
-        excluded.addAll(blockRepository.findBlockedUserIds(viewer));
-        excluded.addAll(blockRepository.findBlockerUserIds(viewer));
-        return new ArrayList<>(excluded);
+        return blockedUserResolver.excludedUserIds(viewer);
     }
 }

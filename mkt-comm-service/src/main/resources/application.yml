@@ -62,3 +62,6 @@ comm:
     cms-read-timeout-ms: ${COMM_CMS_READ_TIMEOUT_MS:300}
     activity-target-cache-ttl-seconds: ${COMM_ACTIVITY_TARGET_CACHE_TTL:10}
     activity-target-cache-max-size: ${COMM_ACTIVITY_TARGET_CACHE_MAX:10000}
+  # 服务层聚合搜索（MKT-COMM-DSN-CR-008）：关键词 trim 后最小长度（上限固定 64），非法返回 104011
+  search:
+    keyword-min-length: ${COMM_SEARCH_KEYWORD_MIN_LENGTH:2}

@@ -2,6 +2,8 @@ package net.hwyz.iov.cloud.mkt.comm.service.it;
 
 import com.baomidou.mybatisplus.autoconfigure.MybatisPlusAutoConfiguration;
 import com.baomidou.mybatisplus.autoconfigure.MybatisPlusLanguageDriverAutoConfiguration;
+import net.hwyz.iov.cloud.mkt.comm.api.fallback.CommunitySearchServiceFallbackFactory;
+import net.hwyz.iov.cloud.mkt.comm.api.service.CommunitySearchService;
 import net.hwyz.iov.cloud.edd.mdm.api.vo.response.CarLineResponse;
 import net.hwyz.iov.cloud.edd.oss.api.service.ImageService;
 import net.hwyz.iov.cloud.framework.mysql.config.MyBatisMetaObjectHandler;
@@ -29,6 +31,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommDiscoverFe
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommGroupView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPageView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPostDetailView;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommSearchResultView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPostView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommCommentAppService;
 import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommDiscoverAppService;
@@ -38,6 +41,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommGroupMemberAp
 import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommInteractionAppService;
 import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommNotificationAppService;
 import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommDashboardAppService;
+import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommSearchAppService;
 import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommPostAppService;
 import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommSensitiveWordAppService;
 import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommTopicAppService;
@@ -192,6 +196,9 @@ class CommFlowIT {
 
     @Autowired
     private CommDiscoverAppService discoverAppService;
+
+    @Autowired
+    private CommSearchAppService searchAppService;
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
@@ -379,16 +386,22 @@ class CommFlowIT {
     }
 
     @Test
-    @DisplayName("AT-006：信息流物理分页（25 条 / 每页 10）")
+    @DisplayName("AT-006：信息流物理分页（25 条 / 每页 10，最新优先）")
     void 物理分页() {
+        List<String> publishedIds = new ArrayList<>();
         for (int index = 0; index < 25; index++) {
-            publish(post("u1", "分页帖子 " + index));
+            publishedIds.add(publish(post("u1", "分页帖子 " + index)).getPostId());
         }
         CommPageView<CommPostView> first = feedAppService.feed("u2", "LATEST", 0, 10);
         assertEquals(25, first.getTotal());
         assertEquals(10, first.getItems().size());
+        // 排序口径回归（MKT-COMM-DSN-CR-008 缺陷修复）：信息流最新优先，而非最早优先
+        assertEquals(publishedIds.get(24), first.getItems().get(0).getPostId());
+        assertEquals(publishedIds.get(15), first.getItems().get(9).getPostId());
         CommPageView<CommPostView> third = feedAppService.feed("u2", "LATEST", 2, 10);
         assertEquals(5, third.getItems().size());
+        assertEquals(publishedIds.get(4), third.getItems().get(0).getPostId());
+        assertEquals(publishedIds.get(0), third.getItems().get(4).getPostId());
         assertFalse(first.getItems().get(0).getPostId().equals(third.getItems().get(0).getPostId()));
     }
 
@@ -1042,6 +1055,127 @@ class CommFlowIT {
                         + " WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ?"
                         + " AND non_unique = 0",
                 Integer.class, table, index), table + "." + index);
+    }
+
+    @Test
+    @DisplayName("AT-034：三域聚合搜索——帖子已发布、话题正常且按帖子数倒序、群组正常且非私密，三域 total 准确且独立分页")
+    void 聚合搜索三域() {
+        CommPostView first = publish(post("u1", "星舰提车作业 #星舰#"));
+        CommPostView second = publish(post("u2", "星舰续航实测 #星舰#"));
+        CommPostView third = publish(post("u3", "星舰配件清单 #星舰配件#"));
+        CommPostView pending = postAppService.create(post("u4", "星舰待审核内容"));
+        CommPostView unrelated = publish(post("u5", "完全无关的内容"));
+
+        createGroup("星舰车友群", GroupType.CAR_FRIEND, GroupJoinMode.FREE, 10);
+        createGroup("星舰兴趣圈", GroupType.INTEREST, GroupJoinMode.FREE, 10);
+        createGroup("星舰私密圈", GroupType.INTEREST, GroupJoinMode.PRIVATE, 10);
+
+        CommSearchResultView result = searchAppService.search(null, "星舰", 0, 2, 0, 10, 0, 10);
+
+        assertEquals(3, result.getPosts().getTotal(), "仅已发布帖子参与搜索");
+        List<String> postIds = result.getPosts().getItems().stream()
+                .map(CommPostView::getPostId).collect(Collectors.toList());
+        assertEquals(2, postIds.size(), "帖子域独立分页生效");
+        assertEquals(List.of(third.getPostId(), second.getPostId()), postIds,
+                "帖子域按发布时间倒序（同时刻按 id 倒序）");
+        assertFalse(postIds.contains(pending.getPostId()), "待审核帖子不得出现在搜索结果");
+        assertFalse(postIds.contains(unrelated.getPostId()), "未命中关键词的帖子不得出现");
+
+        CommSearchResultView secondPage = searchAppService.search(null, "星舰", 1, 2, 0, 10, 0, 10);
+        assertEquals(1, secondPage.getPosts().getItems().size(), "帖子域第二页剩 1 条");
+        assertEquals(3, secondPage.getPosts().getTotal());
+
+        assertEquals(2, result.getTopics().getTotal(), "仅正常状态话题参与搜索");
+        assertEquals("星舰", result.getTopics().getItems().get(0).getName(), "话题按帖子数倒序");
+        assertEquals(2, result.getTopics().getItems().get(0).getPostCount());
+        assertEquals("星舰配件", result.getTopics().getItems().get(1).getName());
+        assertEquals(1, result.getTopics().getItems().get(1).getPostCount());
+
+        assertEquals(2, result.getGroups().getTotal(), "私密群不进入聚合搜索");
+        assertTrue(result.getGroups().getItems().stream()
+                .allMatch(item -> item.getName().contains("星舰")));
+        assertTrue(result.getGroups().getItems().stream()
+                        .anyMatch(item -> "星舰 7".equals(item.getVehicleSeriesName())),
+                "车系展示名复用既有装配（EDD-MDM 只读）");
+
+        CommSearchResultView independent = searchAppService.search(null, "星舰", 0, 1, 0, 1, 1, 1);
+        assertEquals(1, independent.getPosts().getItems().size());
+        assertEquals(1, independent.getTopics().getItems().size());
+        assertEquals(1, independent.getGroups().getItems().size(), "群组域独立翻页到第二页仍有 1 条");
+        assertEquals(2, independent.getGroups().getTotal());
+    }
+
+    @Test
+    @DisplayName("AT-035：帖子搜索排除双向拉黑（有 viewer）、无 viewer 不排除；话题/群组仅返回正常状态")
+    void 聚合搜索拉黑与状态() {
+        CommPostView mine = publish(post("u1", "星舰拉黑测试一"));
+        CommPostView blockedByMe = publish(post("u3", "星舰拉黑测试二"));
+        CommPostView blockedMe = publish(post("u4", "星舰拉黑测试三"));
+
+        interactionAppService.block(CommFollowCmd.builder().targetUserId("u3").operator("u1").build());
+        interactionAppService.block(CommFollowCmd.builder().targetUserId("u1").operator("u4").build());
+
+        CommSearchResultView withViewer = searchAppService.search("u1", "星舰拉黑测试", 0, 10, 0, 10, 0, 10);
+        assertEquals(1, withViewer.getPosts().getTotal(), "双向拉黑内容均被排除");
+        assertEquals(mine.getPostId(), withViewer.getPosts().getItems().get(0).getPostId());
+
+        CommSearchResultView anonymous = searchAppService.search(null, "星舰拉黑测试", 0, 10, 0, 10, 0, 10);
+        List<String> anonymousIds = anonymous.getPosts().getItems().stream()
+                .map(CommPostView::getPostId).collect(Collectors.toList());
+        assertEquals(3, anonymous.getPosts().getTotal(), "无 viewer 不排除拉黑");
+        assertTrue(anonymousIds.containsAll(List.of(mine.getPostId(), blockedByMe.getPostId(),
+                blockedMe.getPostId())));
+
+        // 话题：正常状态可搜到，封禁后不进入搜索
+        String topicId = publishTopic("星舰封禁话题");
+        assertEquals(1, searchAppService.search(null, "星舰封禁话题", 0, 10, 0, 10, 0, 10)
+                .getTopics().getTotal(), "正常状态话题可被搜到");
+        topicAppService.ban(topicId, OPERATOR);
+        assertEquals(0, searchAppService.search(null, "星舰封禁话题", 0, 10, 0, 10, 0, 10)
+                .getTopics().getTotal(), "封禁话题不参与搜索");
+
+        // 群组封禁后不进入搜索
+        CommGroupView banned = createGroup("星舰封禁群", GroupType.INTEREST, GroupJoinMode.FREE, 10);
+        assertEquals(1, searchAppService.search(null, "星舰封禁群", 0, 10, 0, 10, 0, 10)
+                .getGroups().getTotal());
+        groupAppService.ban(banned.getGroupId(), OPERATOR);
+        assertEquals(0, searchAppService.search(null, "星舰封禁群", 0, 10, 0, 10, 0, 10)
+                .getGroups().getTotal(), "封禁群组不参与搜索");
+    }
+
+    @Test
+    @DisplayName("AT-036：空结果（total=0 且 items=[]）与降级（fallback null）区分；关键词非法/超长 104011")
+    void 聚合搜索空结果与降级() {
+        CommSearchResultView empty = searchAppService.search("u1", "不存在关键词zzz", 0, 10, 0, 10, 0, 10);
+        assertEquals(0, empty.getPosts().getTotal());
+        assertEquals(0, empty.getTopics().getTotal());
+        assertEquals(0, empty.getGroups().getTotal());
+        assertTrue(empty.getPosts().getItems().isEmpty());
+        assertTrue(empty.getTopics().getItems().isEmpty());
+        assertTrue(empty.getGroups().getItems().isEmpty());
+
+        CommunitySearchService fallback = new CommunitySearchServiceFallbackFactory()
+                .create(new IllegalStateException("mkt-comm unavailable"));
+        assertNull(fallback.search("星舰", "u1", 0, 10, 0, 10, 0, 10),
+                "降级返回 null，可与 total=0 的空结果区分");
+
+        assertSearchInvalidArgument("星");
+        assertSearchInvalidArgument("x".repeat(65));
+        assertSearchInvalidArgument("   ");
+    }
+
+    /**
+     * 创建话题（运营建话题）以便验证封禁后不进入搜索
+     */
+    private String publishTopic(String name) {
+        return topicAppService.create(CommTopicCmd.builder()
+                .name(name).operator(OPERATOR).build()).getTopicId();
+    }
+
+    private void assertSearchInvalidArgument(String keyword) {
+        CommException exception = assertThrows(CommException.class,
+                () -> searchAppService.search(null, keyword, 0, 10, 0, 10, 0, 10));
+        assertEquals(CommErrorCode.COMM_INVALID_ARGUMENT.getCode(), exception.getErrorCode().getCode());
     }
 
     @SpringBootConfiguration

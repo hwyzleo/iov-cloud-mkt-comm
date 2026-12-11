@@ -94,7 +94,14 @@ public class CommTopicRepositoryImpl implements CommTopicRepository {
         if (StringUtils.hasText(query.getKeyword())) {
             wrapper.like("name", query.getKeyword().trim());
         }
-        wrapper.orderByDesc("is_top").orderByDesc("create_time").orderByDesc("id");
+        if (query.isOrderByPostCount()) {
+            // MKT-COMM-DSN-CR-008 §20.4：服务层聚合搜索按帖子数倒序，不引入相关度排序；
+            // 话题量级小且 keyword LIKE 已过滤候选集，内存排序成本可忽略，无需为 post_count 新增索引
+            wrapper.orderByDesc("post_count").orderByDesc("id");
+        } else {
+            // 运营/用户端话题列表：置顶优先，排序口径不得变更
+            wrapper.orderByDesc("is_top").orderByDesc("create_time").orderByDesc("id");
+        }
         Page<CommTopicPo> result = topicMapper.selectPage(
                 new Page<>(query.getPage() + 1L, query.getSize()), wrapper);
         return CommPage.<CommTopic>builder()

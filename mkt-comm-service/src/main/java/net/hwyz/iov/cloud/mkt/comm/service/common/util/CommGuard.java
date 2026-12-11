@@ -66,6 +66,25 @@ public final class CommGuard {
     }
 
     /**
+     * 校验并归一化搜索关键词（MKT-COMM-DSN-CR-008 §20.3.1）
+     * <p>
+     * trim 后长度必须落在 {@code [minLength, 64]}，否则参数错误（复用 104011）；
+     * 上限固定 64，与既有搜索/关键词入参口径一致。
+     *
+     * @param keyword   关键词
+     * @param minLength 最小长度（配置项 comm.search.keyword-min-length）
+     * @return 去空白后的关键词
+     */
+    public static String requireSearchKeyword(String keyword, int minLength) {
+        String trimmed = requireText(keyword, "关键词", 64);
+        if (trimmed.length() < minLength) {
+            throw new CommException(CommErrorCode.COMM_INVALID_ARGUMENT,
+                    "关键词长度不得少于 " + minLength);
+        }
+        return trimmed;
+    }
+
+    /**
      * 校验可选文本长度
      *
      * @param value     文本

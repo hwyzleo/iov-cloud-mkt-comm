@@ -114,6 +114,23 @@ public class CommProperties {
     }
 
     /**
+     * 服务层聚合搜索配置（MKT-COMM-DSN-CR-008 §20.7）
+     */
+    private Search search = new Search();
+
+    /**
+     * 服务层聚合搜索配置
+     */
+    @Data
+    public static class Search {
+
+        /**
+         * 关键词 trim 后最小长度（非法返回 104011），上限固定 64
+         */
+        private int keywordMinLength = 2;
+    }
+
+    /**
      * 启动期夹取越界配置（避免误配把写路径拖慢或让「刚下线活动」长时间仍可写）
      */
     @PostConstruct
@@ -138,6 +155,13 @@ public class CommProperties {
         }
         if (interaction.getCountBatchLimit() <= 0) {
             interaction.setCountBatchLimit(200);
+        }
+        // 关键词最小长度夹取到 [1, 64]，避免误配成 0（全量通配）或超过上限（永不可满足）
+        if (search.getKeywordMinLength() < 1) {
+            search.setKeywordMinLength(1);
+        }
+        if (search.getKeywordMinLength() > 64) {
+            search.setKeywordMinLength(64);
         }
     }
 }

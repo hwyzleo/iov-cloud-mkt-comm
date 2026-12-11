@@ -4,6 +4,11 @@ import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunityFeedCursorResponse;
 import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunityFeedItemResponse;
 import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunityGroupItemResponse;
 import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunityGroupPageResponse;
+import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunityPostSearchPageResponse;
+import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunitySearchPostItemResponse;
+import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunitySearchResponse;
+import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunitySearchTopicItemResponse;
+import net.hwyz.iov.cloud.mkt.comm.api.vo.response.CommunityTopicSearchPageResponse;
 import net.hwyz.iov.cloud.mkt.comm.api.vo.response.InteractionCountResponse;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommCursorView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommDiscoverFeedItemView;
@@ -11,7 +16,9 @@ import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommGroupView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommInteractionCountView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPageView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPostView;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommSearchResultView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommStatView;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommTopicView;
 
 import java.util.List;
 import java.util.stream.Collectors;
@@ -39,6 +46,20 @@ public final class CommServiceAssembler {
                 .items(items)
                 .nextCursor(page.getNextCursor())
                 .hasMore(page.isHasMore())
+                .build();
+    }
+
+    /**
+     * 聚合搜索出参（MKT-COMM-DSN-CR-008 §20.3.2）：三域恒非空，items 恒为空列表
+     *
+     * @param result 应用搜索结果视图
+     * @return API 聚合搜索出参
+     */
+    public static CommunitySearchResponse toSearchResult(CommSearchResultView result) {
+        return CommunitySearchResponse.builder()
+                .posts(toSearchPostPage(result.getPosts()))
+                .topics(toSearchTopicPage(result.getTopics()))
+                .groups(toGroupPage(result.getGroups()))
                 .build();
     }
 
@@ -86,6 +107,62 @@ public final class CommServiceAssembler {
                 .userId(view.getUserId())
                 .authorName(item.getAuthorName())
                 .authorAvatarUrl(item.getAuthorAvatarUrl())
+                .content(view.getContent())
+                .images(view.getImages() == null ? List.of() : view.getImages())
+                .topics(view.getTopics() == null ? List.of() : view.getTopics())
+                .groupId(view.getGroupId() == null ? "" : view.getGroupId())
+                .viewCount(stat == null ? 0L : stat.getViewCount())
+                .likeCount(stat == null ? 0L : stat.getLikeCount())
+                .commentCount(stat == null ? 0L : stat.getCommentCount())
+                .createdAt(view.getCreatedAt())
+                .build();
+    }
+
+    private static CommunityPostSearchPageResponse toSearchPostPage(CommPageView<CommPostView> page) {
+        if (page == null) {
+            return CommunityPostSearchPageResponse.empty(0, 0);
+        }
+        List<CommunitySearchPostItemResponse> items = page.getItems() == null ? List.of()
+                : page.getItems().stream().map(CommServiceAssembler::toSearchPostItem)
+                .collect(Collectors.toList());
+        return CommunityPostSearchPageResponse.builder()
+                .total(page.getTotal())
+                .page(page.getPage())
+                .size(page.getSize())
+                .items(items)
+                .build();
+    }
+
+    private static CommunityTopicSearchPageResponse toSearchTopicPage(CommPageView<CommTopicView> page) {
+        if (page == null) {
+            return CommunityTopicSearchPageResponse.empty(0, 0);
+        }
+        List<CommunitySearchTopicItemResponse> items = page.getItems() == null ? List.of()
+                : page.getItems().stream()
+                .map(view -> CommunitySearchTopicItemResponse.builder()
+                        .topicId(view.getTopicId())
+                        .name(view.getName())
+                        .postCount(view.getPostCount())
+                        .build())
+                .collect(Collectors.toList());
+        return CommunityTopicSearchPageResponse.builder()
+                .total(page.getTotal())
+                .page(page.getPage())
+                .size(page.getSize())
+                .items(items)
+                .build();
+    }
+
+    /**
+     * 聚合搜索帖子条目：与信息流条目同一字段口径，但不含个性化状态（MKT-COMM-DSN-CR-008 §20.3.3）
+     */
+    private static CommunitySearchPostItemResponse toSearchPostItem(CommPostView view) {
+        CommStatView stat = view.getStat();
+        return CommunitySearchPostItemResponse.builder()
+                .postId(view.getPostId())
+                .userId(view.getUserId())
+                .authorName(view.getAuthorName())
+                .authorAvatarUrl(view.getAuthorAvatarUrl())
                 .content(view.getContent())
                 .images(view.getImages() == null ? List.of() : view.getImages())
                 .topics(view.getTopics() == null ? List.of() : view.getTopics())

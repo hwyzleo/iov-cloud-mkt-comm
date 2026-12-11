@@ -58,8 +58,12 @@ public class CommPostQuery {
     private int size;
 
     /**
-     * 是否按发布时间倒序（默认是）
+     * 是否按发布时间倒序（默认是：信息流/搜索/主页/收藏/运营列表均为最新优先）
+     * <p>
+     * 必须使用 {@code @Builder.Default}：否则 Lombok 生成器会把该字段置为 Java 默认值 {@code false}，
+     * 导致 {@code CommPostRepositoryImpl#search} 落到升序分支（信息流变成最早优先）。
      */
+    @Builder.Default
     private boolean latestFirst = true;
 
     /**
