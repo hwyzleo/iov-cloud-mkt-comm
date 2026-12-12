@@ -19,12 +19,17 @@ import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPost;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPostQuery;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommTopic;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommTopicQuery;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommUserRef;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommFollowRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommPostRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommTopicRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.infrastructure.config.CommProperties;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -34,6 +39,8 @@ import java.util.stream.Collectors;
  * 搜索走数据库分页（平台未接入 Elasticsearch，初版等价语义，ES 升级见 CR 记录）。
  * MKT-COMM-DSN-CR-008 §20.5：双向拉黑口径下沉到 {@link CommBlockedUserResolver}，
  * 与服务层聚合搜索共用，C 端语义不变。
+ * MKT-COMM-DSN-CR-009：搜索用户域补齐昵称头像（CIAM 单请求一次批量）与关注状态；与帖子域
+ * 各自一次批量、不跨域合并。
  *
  * @author hwyz_leo
  */
@@ -46,6 +53,8 @@ public class CommFeedAppService {
     private final CommTopicRepository topicRepository;
     private final CommBlockedUserResolver blockedUserResolver;
     private final CommPostAppService postAppService;
+    private final CommAuthorResolver authorResolver;
+    private final CommFollowRepository followRepository;
     private final CommProperties properties;
 
     /**
@@ -151,10 +160,27 @@ public class CommFeedAppService {
                 .posts(CommPageView.of(postAppService.toViews(posts.getItems(), viewer,
                                 properties.getFeedImageLimit()),
                         posts.getTotal(), posts.getPage(), posts.getSize(), view -> view))
-                .users(CommPageView.of(users.getItems().stream()
-                                .map(CommViewAssembler::toUserRefView).collect(Collectors.toList()),
-                        users.getTotal(), users.getPage(), users.getSize(), view -> view))
+                .users(toUserRefPage(viewer, users))
                 .build();
+    }
+
+    /**
+     * 搜索用户域装配（MKT-COMM-DSN-CR-009）：昵称/头像一次批量解析；查看者已登录时关注状态一次批量判定。
+     *
+     * @param viewer 当前用户（可空）
+     * @param users  用户标识分页
+     * @return 用户引用视图分页
+     */
+    private CommPageView<CommUserRefView> toUserRefPage(String viewer, CommPage<String> users) {
+        List<String> userIds = users.getItems();
+        Map<String, CommUserRef> authors = authorResolver.resolve(userIds);
+        Set<String> followedUserIds = StringUtils.hasText(viewer) && !userIds.isEmpty()
+                ? followRepository.findFollowedUserIds(viewer, userIds) : Set.of();
+        return CommPageView.of(userIds.stream()
+                        .map(userId -> CommViewAssembler.toUserRefView(userId,
+                                authors.get(userId), followedUserIds.contains(userId)))
+                        .collect(Collectors.toList()),
+                users.getTotal(), users.getPage(), users.getSize(), view -> view);
     }
 
     private List<String> blockedUsers(String viewer) {

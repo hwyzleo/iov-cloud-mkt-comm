@@ -5,7 +5,11 @@ import net.hwyz.iov.cloud.mkt.comm.service.common.enums.FavoriteVisibility;
 import net.hwyz.iov.cloud.mkt.comm.service.common.enums.ProfileVisibility;
 import net.hwyz.iov.cloud.mkt.comm.service.common.exception.CommErrorCode;
 import net.hwyz.iov.cloud.mkt.comm.service.common.exception.CommException;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPageView;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommUserRefView;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPage;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommUserPrivacy;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommUserRef;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommBlockRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommFavoriteRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommFollowRepository;
@@ -24,13 +28,21 @@ import org.mockito.quality.Strictness;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -58,14 +70,16 @@ class CommProfileAppServiceTest {
     private CommUserPrivacyRepository userPrivacyRepository;
     @Mock
     private CommPostAppService postAppService;
+    @Mock
+    private CommAuthorResolver authorResolver;
 
     private CommProfileAppService profileAppService;
 
     @BeforeEach
     void setUp() {
         profileAppService = new CommProfileAppService(postRepository, followRepository, blockRepository,
-                favoriteRepository, userPrivacyRepository, postAppService, new CommProperties(),
-                Clock.fixed(NOW, ZoneOffset.UTC));
+                favoriteRepository, userPrivacyRepository, postAppService, authorResolver,
+                new CommProperties(), Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     @Test
@@ -174,5 +188,109 @@ class CommProfileAppServiceTest {
         when(followRepository.countFollower("u1")).thenReturn(0L);
         when(followRepository.countFollowee("u1")).thenReturn(0L);
         assertEquals("PUBLIC", profileAppService.profile("u2", "u1").getProfileVisibility());
+    }
+
+    @Test
+    @DisplayName("粉丝列表装配昵称头像与关注状态（单请求各一次批量）")
+    void 粉丝列表装配() {
+        stubPublicProfile("u1");
+        when(followRepository.searchFollowerIds("u1", 0, 10)).thenReturn(idsPage("u2", "u3", "u4"));
+        when(authorResolver.resolve(anyList())).thenReturn(Map.of(
+                "u2", ref("u2"), "u3", ref("u3")));
+        when(followRepository.findFollowedUserIds(eq("v1"), anyList())).thenReturn(Set.of("u2"));
+
+        CommPageView<CommUserRefView> page = profileAppService.followers("v1", "u1", 0, 10);
+
+        assertEquals(3, page.getTotal());
+        assertEquals(3, page.getItems().size());
+        CommUserRefView hit = page.getItems().get(0);
+        assertEquals("u2", hit.getUserId());
+        assertEquals("nick-u2", hit.getNickname());
+        assertEquals("https://oss/u2.png", hit.getAvatarUrl());
+        assertTrue(hit.isFollowed(), "已关注用户在粉丝列表中 followed=true");
+        assertFalse(page.getItems().get(1).isFollowed(), "未关注用户 followed=false");
+        assertNull(page.getItems().get(2).getNickname(), "CIAM 未命中静默缺省且不回退 userId");
+        assertNull(page.getItems().get(2).getAvatarUrl());
+        assertFalse(page.getItems().get(2).isFollowed());
+        verify(authorResolver, times(1)).resolve(anyList());
+        verify(followRepository, times(1)).findFollowedUserIds(eq("v1"), anyList());
+    }
+
+    @Test
+    @DisplayName("关注列表本人视角 followed 全为 true（批量判定天然成立）")
+    void 关注列表本人视角() {
+        stubPublicProfile("u1");
+        when(followRepository.searchFolloweeIds("u1", 0, 10)).thenReturn(idsPage("u2", "u3"));
+        when(authorResolver.resolve(anyList())).thenReturn(Map.of(
+                "u2", ref("u2"), "u3", ref("u3")));
+        when(followRepository.findFollowedUserIds(eq("u1"), anyList())).thenReturn(Set.of("u2", "u3"));
+
+        CommPageView<CommUserRefView> page = profileAppService.following("u1", "u1", 0, 10);
+
+        assertEquals(2, page.getItems().size());
+        page.getItems().forEach(item -> assertTrue(item.isFollowed(), "本人关注列表 followed 恒 true"));
+        assertEquals("nick-u2", page.getItems().get(0).getNickname());
+        assertEquals("https://oss/u2.png", page.getItems().get(0).getAvatarUrl());
+    }
+
+    @Test
+    @DisplayName("关注列表他人视角 followed 按查看者真实关系判定（不恒 true）")
+    void 关注列表他人视角() {
+        stubPublicProfile("u1");
+        when(followRepository.searchFolloweeIds("u1", 0, 10)).thenReturn(idsPage("u2", "u3"));
+        when(authorResolver.resolve(anyList())).thenReturn(Map.of());
+        when(followRepository.findFollowedUserIds(eq("v1"), anyList())).thenReturn(Set.of("u3"));
+
+        CommPageView<CommUserRefView> page = profileAppService.following("v1", "u1", 0, 10);
+
+        assertFalse(page.getItems().get(0).isFollowed(), "查看者未关注 u2");
+        assertTrue(page.getItems().get(1).isFollowed(), "查看者已关注 u3");
+    }
+
+    @Test
+    @DisplayName("未登录：昵称头像正常、followed 全 false 且不做关注判定")
+    void 未登录粉丝列表() {
+        stubPublicProfile("u1");
+        when(followRepository.searchFollowerIds("u1", 0, 10)).thenReturn(idsPage("u2"));
+        when(authorResolver.resolve(anyList())).thenReturn(Map.of("u2", ref("u2")));
+
+        CommPageView<CommUserRefView> page = profileAppService.followers("", "u1", 0, 10);
+
+        assertEquals("nick-u2", page.getItems().get(0).getNickname());
+        assertFalse(page.getItems().get(0).isFollowed());
+        verify(followRepository, never()).findFollowedUserIds(any(), anyList());
+    }
+
+    @Test
+    @DisplayName("CIAM 降级/空命中：昵称头像 null，列表不中断且关注状态照常")
+    void 粉丝列表作者降级() {
+        stubPublicProfile("u1");
+        when(followRepository.searchFollowerIds("u1", 0, 10)).thenReturn(idsPage("u2"));
+        when(authorResolver.resolve(anyList())).thenReturn(Map.of());
+        when(followRepository.findFollowedUserIds(eq("v1"), anyList())).thenReturn(Set.of("u2"));
+
+        CommPageView<CommUserRefView> page = profileAppService.followers("v1", "u1", 0, 10);
+
+        assertEquals(1, page.getItems().size());
+        assertNull(page.getItems().get(0).getNickname());
+        assertNull(page.getItems().get(0).getAvatarUrl());
+        assertTrue(page.getItems().get(0).isFollowed());
+        assertEquals(1, page.getTotal());
+    }
+
+    private void stubPublicProfile(String userId) {
+        when(userPrivacyRepository.findByUserId(userId)).thenReturn(Optional.of(CommUserPrivacy.builder()
+                .userId(userId).profileVisibility(ProfileVisibility.PUBLIC)
+                .favoriteVisibility(FavoriteVisibility.PUBLIC).build()));
+    }
+
+    private CommPage<String> idsPage(String... userIds) {
+        return CommPage.<String>builder().items(List.of(userIds)).total(userIds.length)
+                .page(0).size(10).build();
+    }
+
+    private CommUserRef ref(String userId) {
+        return CommUserRef.builder().userId(userId).nickname("nick-" + userId)
+                .avatarUrl("https://oss/" + userId + ".png").build();
     }
 }

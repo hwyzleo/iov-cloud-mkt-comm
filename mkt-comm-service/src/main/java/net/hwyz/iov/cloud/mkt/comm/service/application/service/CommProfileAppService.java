@@ -17,6 +17,7 @@ import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPage;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPost;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommPostQuery;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommUserPrivacy;
+import net.hwyz.iov.cloud.mkt.comm.service.domain.model.CommUserRef;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommBlockRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommFavoriteRepository;
 import net.hwyz.iov.cloud.mkt.comm.service.domain.repository.CommFollowRepository;
@@ -33,6 +34,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -40,6 +42,8 @@ import java.util.stream.Collectors;
  * 社区个人主页与隐私设置应用服务（US-011 / US-012）。
  * <p>
  * 主页与收藏可见性按目标用户设置判定；不满足可见性时直接拒绝，不返回部分内容。
+ * MKT-COMM-DSN-CR-009：粉丝/关注列表补齐昵称头像（CIAM 单请求一次批量）与关注状态
+ * （{@code comm_follow} 单次批量判定，未登录不查库）。
  *
  * @author hwyz_leo
  */
@@ -54,6 +58,7 @@ public class CommProfileAppService {
     private final CommFavoriteRepository favoriteRepository;
     private final CommUserPrivacyRepository userPrivacyRepository;
     private final CommPostAppService postAppService;
+    private final CommAuthorResolver authorResolver;
     private final CommProperties properties;
     private final Clock commClock;
 
@@ -156,10 +161,7 @@ public class CommProfileAppService {
         String targetId = requireProfileVisible(viewer, userId);
         int[] paging = CommGuard.requirePage(page, size,
                 properties.getPageSizeDefault(), properties.getPageSizeMax());
-        CommPage<String> result = followRepository.searchFollowerIds(targetId, paging[0], paging[1]);
-        return CommPageView.of(result.getItems().stream()
-                        .map(CommViewAssembler::toUserRefView).collect(Collectors.toList()),
-                result.getTotal(), result.getPage(), result.getSize(), view -> view);
+        return toUserRefPage(viewer, followRepository.searchFollowerIds(targetId, paging[0], paging[1]));
     }
 
     /**
@@ -175,9 +177,28 @@ public class CommProfileAppService {
         String targetId = requireProfileVisible(viewer, userId);
         int[] paging = CommGuard.requirePage(page, size,
                 properties.getPageSizeDefault(), properties.getPageSizeMax());
-        CommPage<String> result = followRepository.searchFolloweeIds(targetId, paging[0], paging[1]);
-        return CommPageView.of(result.getItems().stream()
-                        .map(CommViewAssembler::toUserRefView).collect(Collectors.toList()),
+        return toUserRefPage(viewer, followRepository.searchFolloweeIds(targetId, paging[0], paging[1]));
+    }
+
+    /**
+     * 用户标识分页装配为引用视图分页（MKT-COMM-DSN-CR-009）
+     * <p>
+     * 昵称/头像：对当前页去重后的 {@code userId} 只发起<b>一次</b>批量解析；关注状态：仅当查看者已登录时
+     * 对当前页发起<b>一次</b>批量判定（未登录跳过、{@code followed} 恒 {@code false}）。
+     *
+     * @param viewer 当前用户（可空）
+     * @param result 用户标识分页
+     * @return 用户引用视图分页
+     */
+    private CommPageView<CommUserRefView> toUserRefPage(String viewer, CommPage<String> result) {
+        List<String> userIds = result.getItems();
+        Map<String, CommUserRef> authors = authorResolver.resolve(userIds);
+        Set<String> followedUserIds = StringUtils.hasText(viewer) && !userIds.isEmpty()
+                ? followRepository.findFollowedUserIds(viewer, userIds) : Set.of();
+        return CommPageView.of(userIds.stream()
+                        .map(userId -> CommViewAssembler.toUserRefView(userId,
+                                authors.get(userId), followedUserIds.contains(userId)))
+                        .collect(Collectors.toList()),
                 result.getTotal(), result.getPage(), result.getSize(), view -> view);
     }
 

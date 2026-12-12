@@ -32,6 +32,8 @@ import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommGroupView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPageView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPostDetailView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommSearchResultView;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommSearchView;
+import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommUserRefView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.dto.result.CommPostView;
 import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommCommentAppService;
 import net.hwyz.iov.cloud.mkt.comm.service.application.service.CommDiscoverAppService;
@@ -99,6 +101,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1525,5 +1528,108 @@ class CommFlowIT {
                 .targetId(reply.getCommentId()).approved(true).operator(OPERATOR).build());
         assertEquals(1L, commentAppService.replies("u_act_3", root.getCommentId(), 0, 20).getTotal());
         assertEquals(2L, statCount("SELECT comment_count FROM comm_interaction_stat WHERE biz_id = ?", "ca_it_1"));
+    }
+
+    @Test
+    @DisplayName("AT-037：粉丝/关注列表补齐昵称头像与关注状态，单请求一次批量（MKT-COMM-DSN-CR-009）")
+    void 粉丝关注列表装配() {
+        follow("u2", "u1");
+        follow("u3", "u1");
+        follow("u1", "u4");
+        follow("u1", "u5");
+        follow("v1", "u2");
+        follow("v1", "u4");
+        stubAuthors();
+
+        // 粉丝列表（他人视角）：昵称/头像来自 CIAM，followed 按查看者真实关系判定
+        clearInvocations(ciamUserService);
+        CommPageView<CommUserRefView> followers = profileAppService.followers("v1", "u1", 0, 10);
+        assertEquals(2, followers.getTotal());
+        Map<String, CommUserRefView> followerMap = followers.getItems().stream()
+                .collect(Collectors.toMap(CommUserRefView::getUserId, item -> item));
+        assertEquals("nick-u2", followerMap.get("u2").getNickname());
+        assertEquals("https://oss/u2.png", followerMap.get("u2").getAvatarUrl());
+        assertTrue(followerMap.get("u2").isFollowed(), "查看者 v1 已关注 u2");
+        assertEquals("nick-u3", followerMap.get("u3").getNickname());
+        assertFalse(followerMap.get("u3").isFollowed(), "查看者 v1 未关注 u3");
+        verify(ciamUserService, times(1)).getUserInfos(any());
+
+        // 粉丝列表（未登录）：昵称/头像照常，followed 恒 false
+        clearInvocations(ciamUserService);
+        CommPageView<CommUserRefView> anonymous = profileAppService.followers("", "u1", 0, 10);
+        assertEquals(2, anonymous.getTotal());
+        anonymous.getItems().forEach(item -> {
+            assertEquals("nick-" + item.getUserId(), item.getNickname());
+            assertFalse(item.isFollowed(), "未登录 followed 恒 false");
+        });
+        verify(ciamUserService, times(1)).getUserInfos(any());
+
+        // 关注列表（本人视角）：批量判定天然全 true
+        CommPageView<CommUserRefView> self = profileAppService.following("u1", "u1", 0, 10);
+        assertEquals(2, self.getTotal());
+        self.getItems().forEach(item -> assertTrue(item.isFollowed(), "本人关注列表 followed 恒 true"));
+
+        // 关注列表（他人视角）：按 viewer 真实关系（v1 关注 u4、未关注 u5），不恒 true
+        CommPageView<CommUserRefView> other = profileAppService.following("v1", "u1", 0, 10);
+        Map<String, CommUserRefView> followeeMap = other.getItems().stream()
+                .collect(Collectors.toMap(CommUserRefView::getUserId, item -> item));
+        assertTrue(followeeMap.get("u4").isFollowed());
+        assertFalse(followeeMap.get("u5").isFollowed());
+        assertEquals("nick-u5", followeeMap.get("u5").getNickname());
+
+        // CIAM 降级：昵称/头像置 null，列表不中断、关注状态照常
+        doThrow(new IllegalStateException("CIAM down")).when(ciamUserService).getUserInfos(any());
+        CommPageView<CommUserRefView> degraded = profileAppService.followers("v1", "u1", 0, 10);
+        assertEquals(2, degraded.getTotal(), "CIAM 故障不使粉丝列表失败或丢条");
+        degraded.getItems().forEach(item -> {
+            assertNull(item.getNickname());
+            assertNull(item.getAvatarUrl());
+        });
+    }
+
+    @Test
+    @DisplayName("AT-038：搜索用户域补齐昵称头像与关注状态，帖子/用户两域各自一次批量（MKT-COMM-DSN-CR-009）")
+    void 搜索用户域装配() {
+        publish(post("u_search_a", "u_search 用户检索帖 A"));
+        publish(post("u_search_b", "u_search 用户检索帖 B"));
+        follow("v1", "u_search_a");
+        stubAuthors();
+
+        // 未登录：昵称/头像正常、followed 恒 false；帖子域 + 用户域各一次批量
+        clearInvocations(ciamUserService);
+        CommSearchView anonymous = feedAppService.search(null, "u_search", 0, 10);
+        assertEquals(2, anonymous.getPosts().getTotal());
+        assertEquals(2, anonymous.getUsers().getTotal());
+        anonymous.getUsers().getItems().forEach(item -> {
+            assertEquals("nick-" + item.getUserId(), item.getNickname());
+            assertEquals("https://oss/" + item.getUserId() + ".png", item.getAvatarUrl());
+            assertFalse(item.isFollowed(), "未登录 followed 恒 false");
+        });
+        verify(ciamUserService, times(2)).getUserInfos(any());
+
+        // 登录态：关注状态按真实关系返回，用户域仍为单次批量
+        clearInvocations(ciamUserService);
+        CommSearchView withViewer = feedAppService.search("v1", "u_search", 0, 10);
+        Map<String, CommUserRefView> userMap = withViewer.getUsers().getItems().stream()
+                .collect(Collectors.toMap(CommUserRefView::getUserId, item -> item));
+        assertEquals("nick-u_search_a", userMap.get("u_search_a").getNickname());
+        assertTrue(userMap.get("u_search_a").isFollowed(), "查看者已关注该用户");
+        assertFalse(userMap.get("u_search_b").isFollowed(), "查看者未关注该用户");
+        verify(ciamUserService, times(2)).getUserInfos(any());
+
+        // CIAM 降级：用户域昵称/头像 null，结果不中断
+        doThrow(new IllegalStateException("CIAM down")).when(ciamUserService).getUserInfos(any());
+        CommSearchView degraded = feedAppService.search("v1", "u_search", 0, 10);
+        assertEquals(2, degraded.getUsers().getTotal(), "CIAM 故障不使搜索结果失败或丢条");
+        degraded.getUsers().getItems().forEach(item -> {
+            assertNull(item.getNickname());
+            assertNull(item.getAvatarUrl());
+        });
+    }
+
+    /** 建立关注关系（followerId 关注 followeeId） */
+    private void follow(String followerId, String followeeId) {
+        interactionAppService.follow(CommFollowCmd.builder()
+                .targetUserId(followeeId).operator(followerId).build());
     }
 }

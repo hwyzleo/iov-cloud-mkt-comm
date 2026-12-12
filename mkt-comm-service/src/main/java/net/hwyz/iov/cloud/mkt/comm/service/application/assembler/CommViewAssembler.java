@@ -224,8 +224,21 @@ public final class CommViewAssembler {
                 .build();
     }
 
-    public static CommUserRefView toUserRefView(String userId) {
-        return CommUserRefView.builder().userId(userId).build();
+    /**
+     * 用户引用视图（粉丝 / 关注列表 / 搜索用户域，MKT-COMM-DSN-CR-009）
+     *
+     * @param userId   用户标识
+     * @param author   用户展示信息（可为 {@code null}：缺失/降级不伪造）
+     * @param followed 当前查看者是否已关注该用户
+     * @return 用户引用视图
+     */
+    public static CommUserRefView toUserRefView(String userId, CommUserRef author, boolean followed) {
+        return CommUserRefView.builder()
+                .userId(userId)
+                .nickname(author == null ? null : displayText(author.getNickname()))
+                .avatarUrl(author == null ? null : displayText(author.getAvatarUrl()))
+                .followed(followed)
+                .build();
     }
 
     /**
