@@ -18,6 +18,16 @@ public class CommProfileView {
 
     private String userId;
 
+    /**
+     * 昵称（SEC-CIAM 只读投影，可空；MKT-COMM-DSN-CR-010）
+     */
+    private String nickname;
+
+    /**
+     * 头像地址（SEC-CIAM 只读投影，可空；MKT-COMM-DSN-CR-010）
+     */
+    private String avatarUrl;
+
     private long postCount;
 
     private long followerCount;

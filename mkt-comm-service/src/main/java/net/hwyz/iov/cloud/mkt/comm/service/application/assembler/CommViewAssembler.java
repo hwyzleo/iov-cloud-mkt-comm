@@ -205,12 +205,28 @@ public final class CommViewAssembler {
                 .build();
     }
 
-    public static CommProfileView toProfileView(String userId, long postCount, long followerCount,
-                                                long followeeCount, long favoriteCount,
+    /**
+     * 个人主页视图（US-011 / MKT-COMM-DSN-CR-010）
+     *
+     * @param userId        目标用户标识
+     * @param author        用户展示信息（可为 {@code null}：缺失/降级不伪造）
+     * @param postCount     发布数
+     * @param followerCount 粉丝数
+     * @param followeeCount 关注数
+     * @param favoriteCount 收藏数
+     * @param privacy       隐私设置
+     * @param self          是否本人视角
+     * @param followed      当前查看者是否已关注该用户
+     * @return 个人主页视图
+     */
+    public static CommProfileView toProfileView(String userId, CommUserRef author, long postCount,
+                                                long followerCount, long followeeCount, long favoriteCount,
                                                 CommUserPrivacy privacy,
                                                 boolean self, boolean followed) {
         return CommProfileView.builder()
                 .userId(userId)
+                .nickname(author == null ? null : displayText(author.getNickname()))
+                .avatarUrl(author == null ? null : displayText(author.getAvatarUrl()))
                 .postCount(postCount)
                 .followerCount(followerCount)
                 .followeeCount(followeeCount)

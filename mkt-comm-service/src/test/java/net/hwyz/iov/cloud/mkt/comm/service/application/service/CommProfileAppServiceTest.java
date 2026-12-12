@@ -278,6 +278,113 @@ class CommProfileAppServiceTest {
         assertEquals(1, page.getTotal());
     }
 
+    @Test
+    @DisplayName("他人视角主页装配昵称头像（单请求一次，不查无关用户）")
+    void 他人视角主页昵称头像() {
+        stubPublicProfile("u1");
+        stubProfileCounts("u1", 2L, 3L, 5L, 4L);
+        when(authorResolver.resolve(List.of("u1"))).thenReturn(Map.of("u1", ref("u1")));
+
+        var view = profileAppService.profile("v1", "u1");
+
+        assertEquals("nick-u1", view.getNickname());
+        assertEquals("https://oss/u1.png", view.getAvatarUrl());
+        assertEquals(2L, view.getPostCount());
+        assertEquals(3L, view.getFollowerCount());
+        assertEquals(5L, view.getFolloweeCount());
+        assertEquals(4L, view.getFavoriteCount());
+        assertEquals("PUBLIC", view.getProfileVisibility());
+        assertFalse(view.isSelf());
+        verify(authorResolver, times(1)).resolve(List.of("u1"));
+    }
+
+    @Test
+    @DisplayName("本人视角主页同样装配昵称头像")
+    void 本人视角主页昵称头像() {
+        stubPublicProfile("u1");
+        stubProfileCounts("u1", 2L, 3L, 5L, 7L);
+        when(authorResolver.resolve(List.of("u1"))).thenReturn(Map.of("u1", ref("u1")));
+
+        var view = profileAppService.profile("u1", "u1");
+
+        assertEquals("nick-u1", view.getNickname());
+        assertEquals("https://oss/u1.png", view.getAvatarUrl());
+        assertTrue(view.isSelf());
+        verify(authorResolver, times(1)).resolve(List.of("u1"));
+    }
+
+    @Test
+    @DisplayName("未登录查看主页也能拿到昵称头像")
+    void 未登录主页昵称头像() {
+        stubPublicProfile("u1");
+        stubProfileCounts("u1", 2L, 3L, 5L, 0L);
+        when(authorResolver.resolve(List.of("u1"))).thenReturn(Map.of("u1", ref("u1")));
+
+        var view = profileAppService.profile(null, "u1");
+
+        assertEquals("nick-u1", view.getNickname());
+        assertEquals("https://oss/u1.png", view.getAvatarUrl());
+        assertFalse(view.isSelf());
+        assertFalse(view.isFollowed());
+        verify(authorResolver, times(1)).resolve(List.of("u1"));
+    }
+
+    @Test
+    @DisplayName("CIAM 降级/空命中：昵称头像 null，计数/关系/可见性照常且不中断")
+    void 主页作者降级() {
+        stubPublicProfile("u1");
+        when(followRepository.exists("v1", "u1")).thenReturn(true);
+        stubProfileCounts("u1", 2L, 3L, 5L, 4L);
+        when(authorResolver.resolve(anyList())).thenReturn(Map.of());
+
+        var view = profileAppService.profile("v1", "u1");
+
+        assertNull(view.getNickname(), "CIAM 未命中不回退 userId");
+        assertNull(view.getAvatarUrl());
+        assertEquals(2L, view.getPostCount());
+        assertEquals(3L, view.getFollowerCount());
+        assertEquals(5L, view.getFolloweeCount());
+        assertEquals(4L, view.getFavoriteCount());
+        assertEquals("PUBLIC", view.getProfileVisibility());
+        assertEquals("PUBLIC", view.getFavoriteVisibility());
+        assertTrue(view.isFollowed());
+    }
+
+    @Test
+    @DisplayName("昵称/头像空白归一为 null（不回退 userId、不返回空串）")
+    void 主页昵称空白归一() {
+        stubPublicProfile("u1");
+        stubProfileCounts("u1", 0L, 0L, 0L, 0L);
+        when(authorResolver.resolve(List.of("u1"))).thenReturn(Map.of("u1", CommUserRef.builder()
+                .userId("u1").nickname("   ").avatarUrl("").build()));
+
+        var view = profileAppService.profile("v1", "u1");
+
+        assertNull(view.getNickname());
+        assertNull(view.getAvatarUrl());
+    }
+
+    @Test
+    @DisplayName("主页不可见时直接拒绝且不发起 CIAM 解析")
+    void 不可见主页不解析作者() {
+        when(userPrivacyRepository.findByUserId("u1")).thenReturn(Optional.of(CommUserPrivacy.builder()
+                .userId("u1").profileVisibility(ProfileVisibility.PRIVATE)
+                .favoriteVisibility(FavoriteVisibility.PRIVATE).build()));
+
+        assertThrows(CommException.class, () -> profileAppService.profile("u2", "u1"));
+
+        verify(authorResolver, never()).resolve(anyList());
+    }
+
+    private void stubProfileCounts(String userId, long postCount, long followerCount, long followeeCount,
+                                   long favoriteCount) {
+        when(postRepository.countByUser(userId,
+                net.hwyz.iov.cloud.mkt.comm.service.common.enums.PostStatus.PUBLISHED)).thenReturn(postCount);
+        when(followRepository.countFollower(userId)).thenReturn(followerCount);
+        when(followRepository.countFollowee(userId)).thenReturn(followeeCount);
+        when(favoriteRepository.countVisibleByUser(userId)).thenReturn(favoriteCount);
+    }
+
     private void stubPublicProfile(String userId) {
         when(userPrivacyRepository.findByUserId(userId)).thenReturn(Optional.of(CommUserPrivacy.builder()
                 .userId(userId).profileVisibility(ProfileVisibility.PUBLIC)

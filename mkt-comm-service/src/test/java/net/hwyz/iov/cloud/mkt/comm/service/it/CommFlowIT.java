@@ -1627,6 +1627,61 @@ class CommFlowIT {
         });
     }
 
+    @Test
+    @DisplayName("AT-039：个人主页补齐昵称头像（单请求一次），CIAM 降级置 null 且计数/关系/可见性不变（MKT-COMM-DSN-CR-010）")
+    void 个人主页昵称头像() {
+        publish(post("u1", "主页昵称头像帖 A"));
+        publish(post("u1", "主页昵称头像帖 B"));
+        follow("u2", "u1");
+        follow("u1", "u3");
+        stubAuthors();
+
+        // 他人视角：昵称/头像命中，计数与关系照常，CIAM 单请求 1 次（无 N+1）
+        clearInvocations(ciamUserService);
+        var profile = profileAppService.profile("u2", "u1");
+        assertEquals("nick-u1", profile.getNickname());
+        assertEquals("https://oss/u1.png", profile.getAvatarUrl());
+        assertEquals(2L, profile.getPostCount());
+        assertEquals(1L, profile.getFollowerCount());
+        assertEquals(1L, profile.getFolloweeCount());
+        assertTrue(profile.isFollowed(), "u2 已关注 u1");
+        assertFalse(profile.isSelf());
+        verify(ciamUserService, times(1)).getUserInfos(any());
+
+        // 未登录：昵称/头像照常，仍为单请求 1 次
+        clearInvocations(ciamUserService);
+        var anonymous = profileAppService.profile(null, "u1");
+        assertEquals("nick-u1", anonymous.getNickname());
+        assertEquals("https://oss/u1.png", anonymous.getAvatarUrl());
+        assertFalse(anonymous.isSelf());
+        assertFalse(anonymous.isFollowed());
+        verify(ciamUserService, times(1)).getUserInfos(any());
+
+        // 本人视角：同样装配昵称头像
+        var self = profileAppService.profile("u1", "u1");
+        assertEquals("nick-u1", self.getNickname());
+        assertTrue(self.isSelf());
+
+        // CIAM 降级：昵称/头像 null（不回退 userId），计数/关系/可见性照常且不中断
+        doThrow(new IllegalStateException("CIAM down")).when(ciamUserService).getUserInfos(any());
+        var degraded = profileAppService.profile("u2", "u1");
+        assertNull(degraded.getNickname());
+        assertNull(degraded.getAvatarUrl());
+        assertEquals(2L, degraded.getPostCount());
+        assertEquals(1L, degraded.getFollowerCount());
+        assertEquals(1L, degraded.getFolloweeCount());
+        assertEquals("PUBLIC", degraded.getProfileVisibility());
+        assertEquals("PUBLIC", degraded.getFavoriteVisibility());
+        assertTrue(degraded.isFollowed());
+
+        // 主页不可见：仍直接拒绝，降级不削弱可见性判定
+        profileAppService.updatePrivacy(CommPrivacyCmd.builder()
+                .profileVisibility(ProfileVisibility.PRIVATE)
+                .favoriteVisibility(FavoriteVisibility.PRIVATE)
+                .operator("u1").build());
+        assertThrows(CommException.class, () -> profileAppService.profile("u2", "u1"));
+    }
+
     /** 建立关注关系（followerId 关注 followeeId） */
     private void follow(String followerId, String followeeId) {
         interactionAppService.follow(CommFollowCmd.builder()

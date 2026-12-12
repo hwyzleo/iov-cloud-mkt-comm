@@ -44,6 +44,7 @@ import java.util.stream.Collectors;
  * 主页与收藏可见性按目标用户设置判定；不满足可见性时直接拒绝，不返回部分内容。
  * MKT-COMM-DSN-CR-009：粉丝/关注列表补齐昵称头像（CIAM 单请求一次批量）与关注状态
  * （{@code comm_follow} 单次批量判定，未登录不查库）。
+ * MKT-COMM-DSN-CR-010：个人主页出参补齐目标用户昵称/头像（单用户解析，可见性校验通过后才调用 CIAM）。
  *
  * @author hwyz_leo
  */
@@ -82,7 +83,9 @@ public class CommProfileAppService {
         }
         long favoriteCount = CommVisibilityPolicy.canViewFavorites(privacy.getFavoriteVisibility(), self)
                 ? favoriteRepository.countVisibleByUser(targetId) : 0L;
-        return CommViewAssembler.toProfileView(targetId,
+        // MKT-COMM-DSN-CR-010：目标用户昵称/头像——单用户解析，天然无 N+1；降级/未命中置 null 不中断
+        CommUserRef author = authorResolver.resolve(List.of(targetId)).get(targetId);
+        return CommViewAssembler.toProfileView(targetId, author,
                 postRepository.countByUser(targetId, PostStatus.PUBLISHED),
                 followRepository.countFollower(targetId),
                 followRepository.countFollowee(targetId),
